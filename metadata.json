@@ -1,0 +1,6 @@
+{
+  "name": "Text Editor",
+  "description": "A clean, lightweight, and functional offline-first text editor and notepad with flip book reading mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
