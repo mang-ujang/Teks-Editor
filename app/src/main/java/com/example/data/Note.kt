@@ -17,12 +17,29 @@ data class Note(
     val updatedAt: Long = System.currentTimeMillis(),
     val isPinned: Boolean = false,
     val isHidden: Boolean = false,
-    val notePassword: String = ""
+    val notePassword: String = "",
+    val fileLanguage: String = "text"
 ) {
+    val languageEnum: FileLanguage
+        get() {
+            val saved = FileLanguage.fromId(fileLanguage)
+            return if (saved != FileLanguage.TEXT) {
+                saved
+            } else {
+                FileLanguage.detectFromFileNameOrContent(title, content)
+            }
+        }
+
     val wordCount: Int
         get() {
             if (content.isBlank()) return 0
             return content.trim().split("\\s+".toRegex()).count { it.isNotEmpty() }
+        }
+
+    val lineCount: Int
+        get() {
+            if (content.isEmpty()) return 1
+            return content.count { it == '\n' } + 1
         }
 
     val charCount: Int

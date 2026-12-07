@@ -6,10 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,12 +18,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -34,12 +35,17 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClearAll
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindReplace
+import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Preview
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
@@ -49,23 +55,25 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,12 +84,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.AppThemeMode
+import com.example.data.FileLanguage
+import com.example.data.Note
 import com.example.ui.components.FindReplaceBar
 import com.example.ui.components.NoteStatsDialog
+import com.example.ui.components.SetNotePasswordDialog
+import com.example.ui.util.SyntaxHighlightTransformation
 import com.example.ui.viewmodel.NoteViewModel
 import com.example.ui.viewmodel.SaveStatus
 
@@ -92,14 +113,25 @@ fun TextEditorScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val currentNoteId by viewModel.currentNoteId.collectAsState()
     val editorTitle by viewModel.editorTitle.collectAsState()
     val editorContent by viewModel.editorContent.collectAsState()
+    val editorLanguage by viewModel.editorLanguage.collectAsState()
     val saveStatus by viewModel.saveStatus.collectAsState()
+    val lastAutoSaveTimeText by viewModel.lastAutoSaveTimeText.collectAsState()
     val fontSizeSp by viewModel.fontSizeSp.collectAsState()
+    val themeMode by viewModel.themeMode.collectAsState()
+    val showLineNumbers by viewModel.showLineNumbers.collectAsState()
+    val syntaxHighlightEnabled by viewModel.syntaxHighlightEnabled.collectAsState()
+    val autoSaveEnabled by viewModel.autoSaveEnabled.collectAsState()
     val canUndo by viewModel.canUndo.collectAsState()
     val canRedo by viewModel.canRedo.collectAsState()
     val isCurrentNoteHidden by viewModel.isCurrentNoteHidden.collectAsState()
     val isCurrentNotePinned by viewModel.isCurrentNotePinned.collectAsState()
+    val currentNotePassword by viewModel.currentNotePassword.collectAsState()
+    val isMarkdownPreview by viewModel.isMarkdownPreviewMode.collectAsState()
 
     val isFindReplaceVisible by viewModel.isFindReplaceVisible.collectAsState()
     val findQuery by viewModel.findQuery.collectAsState()
@@ -112,12 +144,36 @@ fun TextEditorScreen(
     val isStatsDialogOpen by viewModel.isStatsDialogOpen.collectAsState()
 
     var showMenu by remember { mutableStateOf(false) }
+    var showLanguageMenu by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var showEditorPasswordDialog by remember { mutableStateOf(false) }
+
+    val isDark = when (themeMode) {
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
+
+    // Flush autosave immediately whenever app pauses/stops or screen disposes so zero data is ever lost
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                viewModel.flushAutoSaveImmediate()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.flushAutoSaveImmediate()
+        }
+    }
 
     // Intercept hardware and gesture back to trigger auto-save properly
     BackHandler {
         if (isReaderMode) {
             viewModel.isReaderMode.value = false
+        } else if (isMarkdownPreview) {
+            viewModel.isMarkdownPreviewMode.value = false
         } else if (isFullScreen) {
             viewModel.isFullScreen.value = false
         } else {
@@ -133,9 +189,30 @@ fun TextEditorScreen(
         FlipBookReaderScreen(
             title = editorTitle,
             pages = pages,
+            isDarkTheme = isDark,
             onClose = { viewModel.isReaderMode.value = false }
         )
         return
+    }
+
+    val visualTransformation = remember(editorLanguage, isDark, syntaxHighlightEnabled) {
+        if (syntaxHighlightEnabled && editorLanguage != FileLanguage.TEXT) {
+            SyntaxHighlightTransformation(editorLanguage, isDark)
+        } else {
+            VisualTransformation.None
+        }
+    }
+
+    val editorFontFamily = if (editorLanguage.isCodeFormat) FontFamily.Monospace else FontFamily.Default
+
+    // Compute current cursor line & column and total logical lines
+    val cursorOffset = editorContent.selection.start.coerceIn(0, editorContent.text.length)
+    val textBeforeCursor = editorContent.text.substring(0, cursorOffset)
+    val currentLineNumber = textBeforeCursor.count { it == '\n' } + 1
+    val lastNewlineIdx = textBeforeCursor.lastIndexOf('\n')
+    val currentColumnNumber = if (lastNewlineIdx == -1) cursorOffset + 1 else cursorOffset - lastNewlineIdx
+    val logicalLines = remember(editorContent.text) {
+        editorContent.text.split('\n')
     }
 
     Scaffold(
@@ -147,7 +224,7 @@ fun TextEditorScreen(
                             value = editorTitle,
                             onValueChange = { viewModel.onTitleChange(it) },
                             textStyle = TextStyle(
-                                fontSize = 18.sp,
+                                fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             ),
@@ -156,9 +233,9 @@ fun TextEditorScreen(
                             decorationBox = { innerTextField ->
                                 if (editorTitle.isEmpty()) {
                                     Text(
-                                        text = "Judul Catatan",
+                                        text = "Judul File / Catatan",
                                         style = TextStyle(
-                                            fontSize = 18.sp,
+                                            fontSize = 17.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.outline
                                         )
@@ -187,6 +264,45 @@ fun TextEditorScreen(
                         }
                     },
                     actions = {
+                        // Language / Syntax Selector Chip
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .clickable { showLanguageMenu = true }
+                                    .testTag("editor_language_selector")
+                            ) {
+                                Text(
+                                    text = editorLanguage.badge,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = showLanguageMenu,
+                                onDismissRequest = { showLanguageMenu = false }
+                            ) {
+                                FileLanguage.entries.forEach { lang ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = lang.displayName,
+                                                fontWeight = if (lang == editorLanguage) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        onClick = {
+                                            showLanguageMenu = false
+                                            viewModel.onLanguageChange(lang)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
                         // Save Button with visual status indicator
                         Surface(
                             shape = RoundedCornerShape(20.dp),
@@ -195,37 +311,33 @@ fun TextEditorScreen(
                                 SaveStatus.UNSAVED -> MaterialTheme.colorScheme.primary
                                 SaveStatus.SAVING -> MaterialTheme.colorScheme.surfaceVariant
                             },
-                            modifier = Modifier.padding(end = 4.dp)
+                            modifier = Modifier
+                                .padding(end = 2.dp)
+                                .clickable {
+                                    viewModel.saveCurrentNote {
+                                        Toast.makeText(context, "Catatan tersimpan", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                .testTag("editor_save_button")
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .testTag("editor_save_button")
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                IconButton(
-                                    onClick = {
-                                        viewModel.saveCurrentNote {
-                                            Toast.makeText(context, "Catatan tersimpan", Toast.LENGTH_SHORT).show()
-                                        }
-                                    },
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (saveStatus == SaveStatus.SAVED) Icons.Default.Check else Icons.Default.Save,
-                                        contentDescription = "Simpan",
-                                        tint = if (saveStatus == SaveStatus.UNSAVED) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = if (saveStatus == SaveStatus.SAVED) Icons.Default.Check else Icons.Default.Save,
+                                    contentDescription = "Simpan",
+                                    tint = if (saveStatus == SaveStatus.UNSAVED) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = when (saveStatus) {
                                         SaveStatus.SAVED -> "Tersimpan"
                                         SaveStatus.UNSAVED -> "Simpan"
                                         SaveStatus.SAVING -> "Menyimpan…"
                                     },
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (saveStatus == SaveStatus.UNSAVED) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                 )
@@ -236,7 +348,7 @@ fun TextEditorScreen(
                         IconButton(
                             onClick = { viewModel.undo() },
                             enabled = canUndo,
-                            modifier = Modifier.size(36.dp).testTag("editor_undo_button")
+                            modifier = Modifier.size(32.dp).testTag("editor_undo_button")
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.Undo,
@@ -249,7 +361,7 @@ fun TextEditorScreen(
                         IconButton(
                             onClick = { viewModel.redo() },
                             enabled = canRedo,
-                            modifier = Modifier.size(36.dp).testTag("editor_redo_button")
+                            modifier = Modifier.size(32.dp).testTag("editor_redo_button")
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.Redo,
@@ -258,10 +370,26 @@ fun TextEditorScreen(
                             )
                         }
 
+                        // Markdown Preview toggle (when editing Markdown/README)
+                        if (editorLanguage == FileLanguage.MARKDOWN) {
+                            IconButton(
+                                onClick = {
+                                    viewModel.isMarkdownPreviewMode.value = !isMarkdownPreview
+                                },
+                                modifier = Modifier.size(32.dp).testTag("editor_markdown_preview_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isMarkdownPreview) Icons.Default.Edit else Icons.Default.Preview,
+                                    contentDescription = "Pratinjau Markdown",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
                         // Flip Book Reading Mode
                         IconButton(
                             onClick = { viewModel.isReaderMode.value = true },
-                            modifier = Modifier.size(36.dp).testTag("editor_reader_mode_button")
+                            modifier = Modifier.size(32.dp).testTag("editor_reader_mode_button")
                         ) {
                             Icon(
                                 Icons.Default.AutoStories,
@@ -274,7 +402,7 @@ fun TextEditorScreen(
                         Box {
                             IconButton(
                                 onClick = { showMenu = true },
-                                modifier = Modifier.size(36.dp).testTag("editor_menu_button")
+                                modifier = Modifier.size(34.dp).testTag("editor_menu_button")
                             ) {
                                 Icon(Icons.Default.MoreVert, contentDescription = "Menu Lainnya")
                             }
@@ -283,6 +411,22 @@ fun TextEditorScreen(
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text("Pilih Bahasa / Format Sintaks (${editorLanguage.badge})") },
+                                    leadingIcon = { Icon(Icons.Default.Code, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showLanguageMenu = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (showLineNumbers) "Sembunyikan Nomor Baris" else "Tampilkan Nomor Baris") },
+                                    leadingIcon = { Icon(Icons.Default.FormatListNumbered, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        viewModel.setShowLineNumbers(!showLineNumbers)
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Cari & Ganti") },
                                     leadingIcon = { Icon(Icons.Default.FindReplace, contentDescription = null) },
@@ -330,6 +474,14 @@ fun TextEditorScreen(
                                             type = "text/plain"
                                         }
                                         context.startActivity(Intent.createChooser(sendIntent, "Bagikan Catatan via"))
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (currentNotePassword.isNotBlank()) "Ubah/Hapus Password Catatan" else "Beri Password Catatan") },
+                                    leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showEditorPasswordDialog = true
                                     }
                                 )
                                 DropdownMenuItem(
@@ -388,7 +540,6 @@ fun TextEditorScreen(
         },
         floatingActionButton = {
             if (isFullScreen) {
-                // Exit fullscreen button
                 FloatingActionButton(
                     onClick = { viewModel.isFullScreen.value = false },
                     modifier = Modifier.testTag("exit_fullscreen_button"),
@@ -422,47 +573,131 @@ fun TextEditorScreen(
                 onClose = { viewModel.isFindReplaceVisible.value = false }
             )
 
-            // Main Editor Canvas (scrollable, responsive, multiline)
+            // Quick Coding Symbol Toolbar (shown when editing source code, config, or Markdown)
+            if (editorLanguage != FileLanguage.TEXT && !isMarkdownPreview && !isFullScreen) {
+                CodeQuickSymbolBar(
+                    onInsertSymbol = { symbol -> viewModel.insertCodeSnippet(symbol) }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+            }
+
+            // Main Editor / Markdown Preview area
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .weight(1f)
+                    .fillMaxWidth()
             ) {
-                val scrollState = rememberScrollState()
+                if (isMarkdownPreview && editorLanguage == FileLanguage.MARKDOWN) {
+                    MarkdownReaderPreview(
+                        markdownText = editorContent.text,
+                        fontSizeSp = fontSizeSp
+                    )
+                } else {
+                    val scrollState = rememberScrollState()
+                    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+                    val lineHeightSp = (fontSizeSp * 1.55f).sp
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scrollState)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scrollState)
+                            .padding(vertical = 8.dp)
+                    ) {
+                        // Synchronized Line Numbering Gutter
+                        if (showLineNumbers) {
+                            LineNumberGutter(
+                                text = editorContent.text,
+                                logicalLineCount = logicalLines.size,
+                                currentLineNumber = currentLineNumber,
+                                textLayoutResult = textLayoutResult,
+                                fontSizeSp = fontSizeSp,
+                                lineHeightSp = lineHeightSp
+                            )
+
+                            VerticalDivider(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .heightIn(min = 700.dp),
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            )
+                        }
+
+                        // Main Text / Code Field with Syntax Highlighting
+                        BasicTextField(
+                            value = editorContent,
+                            onValueChange = { viewModel.onContentChange(it) },
+                            visualTransformation = visualTransformation,
+                            onTextLayout = { layoutResult ->
+                                textLayoutResult = layoutResult
+                            },
+                            textStyle = TextStyle(
+                                fontSize = fontSizeSp.sp,
+                                lineHeight = lineHeightSp,
+                                fontFamily = editorFontFamily,
+                                color = MaterialTheme.colorScheme.onBackground
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(
+                                    start = if (showLineNumbers) 10.dp else 18.dp,
+                                    end = 16.dp,
+                                    bottom = 120.dp
+                                )
+                                .heightIn(min = 680.dp)
+                                .testTag("editor_content_input"),
+                            decorationBox = { innerTextField ->
+                                if (editorContent.text.isEmpty()) {
+                                    Text(
+                                        text = "Mulai menulis catatan atau kode (${editorLanguage.displayName}) di sini…\n\nTips:\n• Tekan chip [${editorLanguage.badge}] di atas untuk memilih sintaks HTML, CSS, JS, Python, JSON, XML, YAML, atau Markdown.\n• Nomor baris & Syntax Highlighting aktif otomatis.",
+                                        style = TextStyle(
+                                            fontSize = fontSizeSp.sp,
+                                            lineHeight = lineHeightSp,
+                                            fontFamily = editorFontFamily,
+                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                                        )
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Bottom Editor Status Bar (Line:Col, Total Lines, Language, Auto-Save Timestamp)
+            if (!isFullScreen) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    BasicTextField(
-                        value = editorContent,
-                        onValueChange = { viewModel.onContentChange(it) },
-                        textStyle = TextStyle(
-                            fontSize = fontSizeSp.sp,
-                            lineHeight = (fontSizeSp * 1.55f).sp,
-                            color = MaterialTheme.colorScheme.onBackground
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(600.dp.coerceAtLeast(800.dp))
-                            .testTag("editor_content_input"),
-                        decorationBox = { innerTextField ->
-                            if (editorContent.text.isEmpty()) {
-                                Text(
-                                    text = "Mulai menulis catatan atau ide Anda di sini…\n\nTips:\n• Tekan ikon buku di kanan atas untuk Mode Baca Flip Book.\n• Gunakan menu (...) untuk Cari & Ganti kata, Statistik, dan Layar Penuh.",
-                                    style = TextStyle(
-                                        fontSize = fontSizeSp.sp,
-                                        lineHeight = (fontSizeSp * 1.55f).sp,
-                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-                                    )
-                                )
-                            }
-                            innerTextField()
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(100.dp))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Brs $currentLineNumber, Kol $currentColumnNumber • ${logicalLines.size} baris • ${editorContent.text.length} kar",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Text(
+                            text = buildString {
+                                append(editorLanguage.badge)
+                                if (autoSaveEnabled) {
+                                    append(" • Auto-save")
+                                    if (lastAutoSaveTimeText.isNotBlank()) {
+                                        append(" ($lastAutoSaveTimeText)")
+                                    }
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }
@@ -493,6 +728,33 @@ fun TextEditorScreen(
         )
     }
 
+    // Note Password Dialog directly inside Editor
+    if (showEditorPasswordDialog && currentNoteId != null) {
+        val tempNote = Note(
+            id = currentNoteId ?: 0L,
+            title = editorTitle,
+            content = editorContent.text,
+            isPinned = isCurrentNotePinned,
+            isHidden = isCurrentNoteHidden,
+            notePassword = currentNotePassword,
+            fileLanguage = editorLanguage.id
+        )
+        SetNotePasswordDialog(
+            note = tempNote,
+            onDismiss = { showEditorPasswordDialog = false },
+            onSavePassword = { pw ->
+                viewModel.setNotePassword(tempNote, pw)
+                showEditorPasswordDialog = false
+                Toast.makeText(context, "Password catatan disimpan", Toast.LENGTH_SHORT).show()
+            },
+            onRemovePassword = {
+                viewModel.removeNotePassword(tempNote)
+                showEditorPasswordDialog = false
+                Toast.makeText(context, "Password catatan dihapus", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
     // Stats Dialog
     if (isStatsDialogOpen) {
         NoteStatsDialog(
@@ -500,5 +762,262 @@ fun TextEditorScreen(
             content = editorContent.text,
             onDismiss = { viewModel.isStatsDialogOpen.value = false }
         )
+    }
+}
+
+@Composable
+private fun LineNumberGutter(
+    text: String,
+    logicalLineCount: Int,
+    currentLineNumber: Int,
+    textLayoutResult: TextLayoutResult?,
+    fontSizeSp: Float,
+    lineHeightSp: androidx.compose.ui.unit.TextUnit
+) {
+    // Calculate how many visual wrapped lines each logical line occupies so gutter stays aligned
+    val wrappedCounts = remember(text, textLayoutResult) {
+        val layout = textLayoutResult
+        if (layout == null || text.isEmpty()) {
+            IntArray(logicalLineCount.coerceAtLeast(1)) { 1 }
+        } else {
+            val counts = IntArray(logicalLineCount.coerceAtLeast(1)) { 1 }
+            var lineIdx = 0
+            var charStart = 0
+            val length = text.length
+            while (lineIdx < counts.size && charStart <= length) {
+                val nextNewline = text.indexOf('\n', charStart)
+                val charEnd = if (nextNewline == -1) length else nextNewline
+                val safeStart = charStart.coerceIn(0, length)
+                val safeEnd = charEnd.coerceIn(safeStart, length)
+                val startVisualLine = layout.getLineForOffset(safeStart)
+                val endVisualLine = layout.getLineForOffset(safeEnd)
+                counts[lineIdx] = (endVisualLine - startVisualLine + 1).coerceAtLeast(1)
+                if (nextNewline == -1) break
+                charStart = nextNewline + 1
+                lineIdx++
+            }
+            counts
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .widthIn(min = 38.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+            .padding(horizontal = 6.dp)
+            .testTag("editor_line_numbers_gutter"),
+        horizontalAlignment = Alignment.End
+    ) {
+        for (i in 0 until logicalLineCount.coerceAtLeast(1)) {
+            val lineNum = i + 1
+            val isCurrent = lineNum == currentLineNumber
+            val visualLines = wrappedCounts.getOrElse(i) { 1 }
+
+            Text(
+                text = buildString {
+                    append(lineNum)
+                    repeat(visualLines - 1) {
+                        append("\n ")
+                    }
+                },
+                style = TextStyle(
+                    fontSize = fontSizeSp.sp,
+                    lineHeight = lineHeightSp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isCurrent) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outline
+                    },
+                    textAlign = TextAlign.End
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun CodeQuickSymbolBar(
+    onInsertSymbol: (String) -> Unit
+) {
+    val symbols = listOf(
+        "  " to "Tab",
+        "{" to "{",
+        "}" to "}",
+        "(" to "(",
+        ")" to ")",
+        "[" to "[",
+        "]" to "]",
+        "<" to "<",
+        ">" to ">",
+        "/" to "/",
+        "=" to "=",
+        ":" to ":",
+        ";" to ";",
+        "\"" to "\"",
+        "'" to "'",
+        "#" to "#",
+        "-" to "-",
+        "_" to "_"
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .testTag("code_quick_symbol_bar"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        symbols.forEach { (insertVal, label) ->
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+                modifier = Modifier.clickable { onInsertSymbol(insertVal) }
+            ) {
+                Text(
+                    text = label,
+                    style = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownReaderPreview(
+    markdownText: String,
+    fontSizeSp: Float
+) {
+    val lines = remember(markdownText) { markdownText.split("\n") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp)
+            .testTag("markdown_preview_container"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        var inCodeBlock = false
+        val codeBuffer = StringBuilder()
+
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("```")) {
+                if (inCodeBlock) {
+                    // Render accumulated code block
+                    Card(
+                        shape = RoundedCornerShape(10.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = codeBuffer.toString().trimEnd(),
+                            style = TextStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = (fontSizeSp - 1f).sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                    codeBuffer.clear()
+                    inCodeBlock = false
+                } else {
+                    inCodeBlock = true
+                }
+                continue
+            }
+
+            if (inCodeBlock) {
+                codeBuffer.appendLine(line)
+                continue
+            }
+
+            when {
+                trimmed.startsWith("# ") -> {
+                    Text(
+                        text = trimmed.removePrefix("# "),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                }
+                trimmed.startsWith("## ") -> {
+                    Text(
+                        text = trimmed.removePrefix("## "),
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    )
+                }
+                trimmed.startsWith("### ") -> {
+                    Text(
+                        text = trimmed.removePrefix("### "),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    )
+                }
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                    Row(modifier = Modifier.padding(start = 8.dp)) {
+                        Text(
+                            text = "•  ",
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = fontSizeSp.sp
+                        )
+                        Text(
+                            text = trimmed.substring(2),
+                            fontSize = fontSizeSp.sp,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+                trimmed.startsWith("> ") -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = trimmed.removePrefix("> "),
+                            fontStyle = FontStyle.Italic,
+                            fontSize = fontSizeSp.sp,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+                trimmed.isEmpty() -> {
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+                else -> {
+                    Text(
+                        text = line,
+                        fontSize = fontSizeSp.sp,
+                        lineHeight = (fontSizeSp * 1.5f).sp,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+            }
+        }
     }
 }

@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.FileLanguage
 import com.example.data.Note
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -60,6 +61,7 @@ fun NoteItemCard(
     modifier: Modifier = Modifier
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    val lang = note.languageEnum
 
     Card(
         modifier = modifier
@@ -236,12 +238,35 @@ fun NoteItemCard(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Format / Language badge (HTML, PY, JS, JSON, YAML, MD, TXT, etc.)
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (lang != FileLanguage.TEXT) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                        }
+                    ) {
+                        Text(
+                            text = lang.badge,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (lang != FileLanguage.TEXT) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                     ) {
                         Text(
-                            text = "${note.wordCount} kata",
+                            text = "${note.lineCount} brs • ${note.wordCount} kata",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)

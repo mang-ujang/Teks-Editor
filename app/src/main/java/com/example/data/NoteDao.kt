@@ -16,11 +16,20 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE isHidden = 1 ORDER BY isPinned DESC, updatedAt DESC")
     fun getHiddenNotesFlow(): Flow<List<Note>>
 
+    @Query("SELECT * FROM notes ORDER BY isPinned DESC, updatedAt DESC")
+    fun getAllNotesFlow(): Flow<List<Note>>
+
+    @Query("SELECT * FROM notes ORDER BY updatedAt DESC")
+    suspend fun getAllNotesList(): List<Note>
+
     @Query("SELECT * FROM notes WHERE isHidden = 0 AND (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%') ORDER BY isPinned DESC, updatedAt DESC")
     fun searchActiveNotesFlow(query: String): Flow<List<Note>>
 
     @Query("SELECT * FROM notes WHERE isHidden = 1 AND (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%') ORDER BY isPinned DESC, updatedAt DESC")
     fun searchHiddenNotesFlow(query: String): Flow<List<Note>>
+
+    @Query("SELECT * FROM notes WHERE title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%' ORDER BY isPinned DESC, updatedAt DESC")
+    fun searchAllNotesFlow(query: String): Flow<List<Note>>
 
     @Query("SELECT * FROM notes WHERE id = :id")
     fun getNoteByIdFlow(id: Long): Flow<Note?>

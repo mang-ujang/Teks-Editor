@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -31,9 +33,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
@@ -48,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -80,8 +87,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.BackupRestoreDialog
 import com.example.ui.components.DeleteConfirmDialog
+import com.example.ui.components.GlobalSearchDialog
 import com.example.ui.components.HiddenNotesPinDialog
+import com.example.ui.components.NewFileTemplateDialog
 import com.example.ui.components.NoteItemCard
 import com.example.ui.components.NotePasswordDialog
 import com.example.ui.components.RenameDialog
@@ -90,6 +100,9 @@ import com.example.ui.components.SettingsDialog
 import com.example.ui.viewmodel.NoteListTab
 import com.example.ui.viewmodel.NoteViewModel
 import com.example.ui.viewmodel.SortOrder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,6 +119,16 @@ fun NoteListScreen(
     val sortOrder by viewModel.sortOrder.collectAsState()
     val isPinUnlocked by viewModel.isPinUnlocked.collectAsState()
 
+    val isGlobalSearchOpen by viewModel.isGlobalSearchDialogOpen.collectAsState()
+    val globalSearchQuery by viewModel.globalSearchQuery.collectAsState()
+    val globalSearchResults by viewModel.globalSearchResults.collectAsState()
+
+    val isBackupDialogOpen by viewModel.isBackupDialogOpen.collectAsState()
+    val localBackups by viewModel.localBackups.collectAsState()
+    val backupStatusMessage by viewModel.backupStatusMessage.collectAsState()
+
+    val isNewFileTemplateOpen by viewModel.isNewFileTemplateDialogOpen.collectAsState()
+
     val deleteTarget by viewModel.deleteNoteTarget.collectAsState()
     val renameTarget by viewModel.renameNoteTarget.collectAsState()
     val passwordVerifyTarget by viewModel.passwordVerifyTarget.collectAsState()
@@ -116,10 +139,43 @@ fun NoteListScreen(
     val themeMode by viewModel.themeMode.collectAsState()
     val fontSizeSp by viewModel.fontSizeSp.collectAsState()
     val autoSaveEnabled by viewModel.autoSaveEnabled.collectAsState()
+    val showLineNumbers by viewModel.showLineNumbers.collectAsState()
+    val syntaxHighlightEnabled by viewModel.syntaxHighlightEnabled.collectAsState()
     val hiddenPin by viewModel.hiddenNotesPin.collectAsState()
 
     var isSearchExpanded by remember { mutableStateOf(false) }
     var isSortMenuExpanded by remember { mutableStateOf(false) }
+    var pendingHighlightAfterPassword by remember { mutableStateOf<String?>(null) }
+
+    // SAF Launcher to open/import external source code, JSON, XML, YAML, Markdown, or text file
+    val openExternalFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importExternalFile(uri) {
+                viewModel.isNewFileTemplateDialogOpen.value = false
+                onOpenNote()
+            }
+        }
+    }
+
+    // SAF Launcher to export ZIP backup archive to user-selected device location
+    val exportBackupZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackupToUri(uri)
+        }
+    }
+
+    // SAF Launcher to restore/import ZIP archive from user-selected device location
+    val importBackupZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.restoreBackupFromUri(uri)
+        }
+    }
 
     // Collapse search bar automatically when secret code unlocks hidden menu
     LaunchedEffect(isPinUnlocked) {
@@ -191,18 +247,18 @@ fun NoteListScreen(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(26.dp)
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Text Editor",
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 20.sp
+                                    fontSize = 19.sp
                                 )
                             )
                         }
                     },
                     actions = {
-                        // Search icon button
+                        // Quick Search / Secret 6-Digit Code Bar toggle
                         IconButton(
                             onClick = {
                                 isSearchExpanded = !isSearchExpanded
@@ -213,6 +269,46 @@ fun NoteListScreen(
                             Icon(
                                 imageVector = if (isSearchExpanded) Icons.Default.Clear else Icons.Default.Search,
                                 contentDescription = "Pencarian Catatan"
+                            )
+                        }
+
+                        // Global Search across ALL notes including hidden notes
+                        IconButton(
+                            onClick = { viewModel.isGlobalSearchDialogOpen.value = true },
+                            modifier = Modifier.testTag("global_search_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ManageSearch,
+                                contentDescription = "Pencarian Seluruh Teks (Termasuk Tersembunyi)",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        // Open external code/config/markdown file
+                        IconButton(
+                            onClick = {
+                                openExternalFileLauncher.launch(arrayOf("*/*"))
+                            },
+                            modifier = Modifier.testTag("open_file_toolbar_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FolderOpen,
+                                contentDescription = "Buka File Kode / Config / Markdown"
+                            )
+                        }
+
+                        // Local Backup & Restore (.zip archive)
+                        IconButton(
+                            onClick = {
+                                viewModel.clearBackupStatusMessage()
+                                viewModel.refreshLocalBackups()
+                                viewModel.isBackupDialogOpen.value = true
+                            },
+                            modifier = Modifier.testTag("backup_archive_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FolderZip,
+                                contentDescription = "Backup & Restore Arsip ZIP"
                             )
                         }
 
@@ -310,9 +406,26 @@ fun NoteListScreen(
                                 Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(20.dp))
                             },
                             trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
-                                        Icon(Icons.Default.Clear, contentDescription = "Hapus teks pencarian")
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
+                                            Icon(Icons.Default.Clear, contentDescription = "Hapus teks pencarian")
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (searchQuery.isNotBlank()) {
+                                                viewModel.onGlobalSearchQueryChange(searchQuery)
+                                            }
+                                            viewModel.isGlobalSearchDialogOpen.value = true
+                                        },
+                                        modifier = Modifier.testTag("open_global_search_from_bar")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.ManageSearch,
+                                            contentDescription = "Cari ke Seluruh Teks (Termasuk Tersembunyi)",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
                                     }
                                 }
                             },
@@ -381,18 +494,34 @@ fun NoteListScreen(
             }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = {
-                    viewModel.createNewNote {
-                        onOpenNote()
-                    }
-                },
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("Catatan Baru", fontWeight = FontWeight.Bold) },
-                modifier = Modifier.testTag("create_note_fab"),
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            )
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Secondary FAB to create source code / config / Markdown file from template
+                SmallFloatingActionButton(
+                    onClick = { viewModel.isNewFileTemplateDialogOpen.value = true },
+                    modifier = Modifier.testTag("create_code_template_fab"),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ) {
+                    Icon(Icons.Default.Code, contentDescription = "Buat File Kode / Config / Markdown")
+                }
+
+                // Primary FAB to create new plain text note immediately
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        viewModel.createNewNote {
+                            onOpenNote()
+                        }
+                    },
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text("Catatan Baru", fontWeight = FontWeight.Bold) },
+                    modifier = Modifier.testTag("create_note_fab"),
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            }
         }
     ) { innerPadding ->
         Box(
@@ -444,11 +573,11 @@ fun NoteListScreen(
 
                     Text(
                         text = if (searchQuery.isNotEmpty()) {
-                            "Coba ubah kata kunci pencarian Anda"
+                            "Coba gunakan tombol Pencarian Global di bilah atas untuk mencari termasuk di dalam catatan tersembunyi"
                         } else if (selectedTab == NoteListTab.HIDDEN) {
                             "Anda dapat menyembunyikan catatan penting melalui menu catatan di daftar utama"
                         } else {
-                            "Tekan tombol \"Catatan Baru\" (+) di bawah untuk mulai menulis catatan atau ide Anda"
+                            "Tekan tombol \"Catatan Baru\" (+) atau ikon Kode (</>) untuk membuat catatan, kode sumber, atau konfigurasi"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -461,7 +590,7 @@ fun NoteListScreen(
                         .fillMaxSize()
                         .offset { IntOffset(0, (animatedPullOffset * 0.35f).roundToInt()) }
                         .testTag("notes_lazy_column"),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 140.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(notes, key = { it.id }) { note ->
@@ -469,6 +598,7 @@ fun NoteListScreen(
                             note = note,
                             onClick = {
                                 if (note.notePassword.isNotBlank()) {
+                                    pendingHighlightAfterPassword = null
                                     viewModel.passwordVerifyTarget.value = note
                                 } else {
                                     viewModel.openNote(note) {
@@ -534,6 +664,62 @@ fun NoteListScreen(
         }
     }
 
+    // Global Search Dialog (searches ALL notes including hidden notes & shows titles)
+    if (isGlobalSearchOpen) {
+        GlobalSearchDialog(
+            query = globalSearchQuery,
+            onQueryChange = { viewModel.onGlobalSearchQueryChange(it) },
+            results = globalSearchResults,
+            onSelectNote = { note, matchedQuery ->
+                viewModel.isGlobalSearchDialogOpen.value = false
+                if (note.notePassword.isNotBlank()) {
+                    pendingHighlightAfterPassword = matchedQuery
+                    viewModel.passwordVerifyTarget.value = note
+                } else {
+                    viewModel.openNote(note, highlightQuery = matchedQuery) {
+                        onOpenNote()
+                    }
+                }
+            },
+            onDismiss = { viewModel.isGlobalSearchDialogOpen.value = false }
+        )
+    }
+
+    // Local Backup & Restore (.zip archive) Dialog
+    if (isBackupDialogOpen) {
+        BackupRestoreDialog(
+            localBackups = localBackups,
+            statusMessage = backupStatusMessage,
+            onCreateLocalBackup = { viewModel.createLocalBackupArchive() },
+            onExportBackupZipToDevice = {
+                val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                exportBackupZipLauncher.launch("TextEditor_Backup_$timestamp.zip")
+            },
+            onImportBackupZipFromDevice = {
+                importBackupZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
+            },
+            onRestoreLocalBackup = { file -> viewModel.restoreBackupFromFile(file) },
+            onDeleteLocalBackup = { file -> viewModel.deleteLocalBackup(file) },
+            onDismiss = { viewModel.isBackupDialogOpen.value = false }
+        )
+    }
+
+    // New File / Code Template / Open External File Dialog
+    if (isNewFileTemplateOpen) {
+        NewFileTemplateDialog(
+            onSelectTemplate = { language ->
+                viewModel.isNewFileTemplateDialogOpen.value = false
+                viewModel.createNewNote(language = language) {
+                    onOpenNote()
+                }
+            },
+            onOpenExternalFile = {
+                openExternalFileLauncher.launch(arrayOf("*/*"))
+            },
+            onDismiss = { viewModel.isNewFileTemplateDialogOpen.value = false }
+        )
+    }
+
     // Dialogs
     deleteTarget?.let { note ->
         DeleteConfirmDialog(
@@ -554,8 +740,21 @@ fun NoteListScreen(
     passwordVerifyTarget?.let { note ->
         NotePasswordDialog(
             note = note,
-            onDismiss = { viewModel.passwordVerifyTarget.value = null },
-            onVerify = { password -> viewModel.verifyNotePassword(note, password) }
+            onDismiss = {
+                pendingHighlightAfterPassword = null
+                viewModel.passwordVerifyTarget.value = null
+            },
+            onVerify = { password ->
+                val ok = viewModel.verifyNotePassword(note, password)
+                if (ok) {
+                    val highlight = pendingHighlightAfterPassword
+                    pendingHighlightAfterPassword = null
+                    viewModel.openNote(note, highlightQuery = highlight) {
+                        onOpenNote()
+                    }
+                }
+                ok
+            }
         )
     }
 
@@ -585,6 +784,10 @@ fun NoteListScreen(
             onFontSizeChange = { viewModel.setFontSize(it) },
             autoSaveEnabled = autoSaveEnabled,
             onAutoSaveChange = { viewModel.setAutoSave(it) },
+            showLineNumbers = showLineNumbers,
+            onShowLineNumbersChange = { viewModel.setShowLineNumbers(it) },
+            syntaxHighlightEnabled = syntaxHighlightEnabled,
+            onSyntaxHighlightChange = { viewModel.setSyntaxHighlightEnabled(it) },
             onDismiss = { viewModel.isSettingsDialogOpen.value = false }
         )
     }

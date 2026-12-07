@@ -7,14 +7,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Save
@@ -48,6 +49,10 @@ fun SettingsDialog(
     onFontSizeChange: (Float) -> Unit,
     autoSaveEnabled: Boolean,
     onAutoSaveChange: (Boolean) -> Unit,
+    showLineNumbers: Boolean,
+    onShowLineNumbersChange: (Boolean) -> Unit,
+    syntaxHighlightEnabled: Boolean,
+    onSyntaxHighlightChange: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -160,6 +165,80 @@ fun SettingsDialog(
 
                 HorizontalDivider(color = DividerDefaults.color.copy(alpha = 0.5f))
 
+                // Nomor Baris (Line Numbering)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onShowLineNumbersChange(!showLineNumbers) },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Default.FormatListNumbered,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Penomoran Baris (Line Numbers)",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                        Text(
+                            text = "Menampilkan nomor baris di sisi kiri editor teks & kode",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = showLineNumbers,
+                        onCheckedChange = onShowLineNumbersChange,
+                        modifier = Modifier.testTag("line_numbers_switch")
+                    )
+                }
+
+                HorizontalDivider(color = DividerDefaults.color.copy(alpha = 0.5f))
+
+                // Syntax Highlighting
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSyntaxHighlightChange(!syntaxHighlightEnabled) },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Default.Code,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Syntax Highlighting",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                        Text(
+                            text = "Pewarnaan sintaks otomatis untuk HTML, CSS, JS, Python, JSON, XML, YAML & Markdown",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = syntaxHighlightEnabled,
+                        onCheckedChange = onSyntaxHighlightChange,
+                        modifier = Modifier.testTag("syntax_highlight_switch")
+                    )
+                }
+
+                HorizontalDivider(color = DividerDefaults.color.copy(alpha = 0.5f))
+
                 // Auto Save
                 Row(
                     modifier = Modifier
@@ -183,7 +262,7 @@ fun SettingsDialog(
                             )
                         }
                         Text(
-                            text = "Menyimpan catatan otomatis saat mengetik dan keluar editor",
+                            text = "Menyimpan perubahan secara real-time agar tidak ada kehilangan data",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
