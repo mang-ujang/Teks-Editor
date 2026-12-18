@@ -149,11 +149,14 @@ fun GlobalSearchDialog(
                         )
                     }
                 } else {
+                    val totalOccurrences = remember(results) { results.sumOf { it.totalMatches } }
                     Text(
-                        text = "Ditemukan pada ${results.size} file/catatan:",
+                        text = "Ditemukan $totalOccurrences kecocokan di ${results.size} file/catatan:",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(bottom = 6.dp)
+                        modifier = Modifier
+                            .padding(bottom = 6.dp)
+                            .testTag("global_search_count_text")
                     )
 
                     LazyColumn(

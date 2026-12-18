@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,11 +53,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.LoraFontFamily
 import com.example.ui.theme.ReaderDarkBackground
 import com.example.ui.theme.ReaderDarkText
 import com.example.ui.theme.ReaderWarmBackground
@@ -96,7 +95,10 @@ fun FlipBookReaderScreen(
                     Column {
                         Text(
                             text = title.ifBlank { "Mode Baca Buku" },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = LoraFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
                             maxLines = 1
                         )
                         Text(
@@ -115,26 +117,23 @@ fun FlipBookReaderScreen(
                     }
                 },
                 actions = {
-                    // Font size down
                     IconButton(
-                        onClick = { readerFontSizeSp = (readerFontSizeSp - 2f).coerceAtLeast(12f) },
-                        modifier = Modifier.size(36.dp).testTag("reader_font_decrease")
+                        onClick = { readerFontSizeSp = (readerFontSizeSp - 2f).coerceAtLeast(13f) },
+                        modifier = Modifier.testTag("reader_font_decrease")
                     ) {
                         Text("A-", fontWeight = FontWeight.Bold, color = textColor)
                     }
 
-                    // Font size up
                     IconButton(
                         onClick = { readerFontSizeSp = (readerFontSizeSp + 2f).coerceAtMost(28f) },
-                        modifier = Modifier.size(36.dp).testTag("reader_font_increase")
+                        modifier = Modifier.testTag("reader_font_increase")
                     ) {
                         Text("A+", fontWeight = FontWeight.Bold, color = textColor)
                     }
 
-                    // Paper tone toggle
                     IconButton(
                         onClick = { isWarmPaperMode = !isWarmPaperMode },
-                        modifier = Modifier.size(36.dp).testTag("reader_tone_toggle")
+                        modifier = Modifier.testTag("reader_tone_toggle")
                     ) {
                         Icon(
                             Icons.Default.AutoStories,
@@ -155,7 +154,9 @@ fun FlipBookReaderScreen(
             Surface(
                 color = bgColor,
                 tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
             ) {
                 Column(
                     modifier = Modifier
@@ -215,16 +216,15 @@ fun FlipBookReaderScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Main page content with book page flip animation
             AnimatedContent(
                 targetState = currentPageIndex,
                 transitionSpec = {
                     if (targetState > initialState) {
                         slideInHorizontally { width -> width } togetherWith
-                                slideOutHorizontally { width -> -width }
+                            slideOutHorizontally { width -> -width }
                     } else {
                         slideInHorizontally { width -> -width } togetherWith
-                                slideOutHorizontally { width -> width }
+                            slideOutHorizontally { width -> width }
                     }
                 },
                 label = "page_transition",
@@ -245,14 +245,14 @@ fun FlipBookReaderScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(24.dp)
+                            .padding(horizontal = 24.dp, vertical = 26.dp)
                             .verticalScroll(rememberScrollState())
                     ) {
                         Text(
                             text = pageText,
                             fontSize = readerFontSizeSp.sp,
-                            lineHeight = (readerFontSizeSp * 1.6f).sp,
-                            fontFamily = FontFamily.Serif,
+                            lineHeight = (readerFontSizeSp * 1.72f).sp,
+                            fontFamily = LoraFontFamily,
                             color = textColor,
                             modifier = Modifier.fillMaxWidth()
                         )

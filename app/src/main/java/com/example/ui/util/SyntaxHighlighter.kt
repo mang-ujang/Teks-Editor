@@ -12,15 +12,49 @@ import com.example.data.FileLanguage
 
 class SyntaxHighlightTransformation(
     private val language: FileLanguage,
-    private val isDarkTheme: Boolean
+    private val isDarkTheme: Boolean,
+    private val syntaxHighlightEnabled: Boolean = true,
+    private val searchMatches: List<IntRange> = emptyList(),
+    private val activeMatchIndex: Int = -1
 ) : VisualTransformation {
 
     override fun filter(text: AnnotatedString): TransformedText {
-        if (language == FileLanguage.TEXT || text.isEmpty()) {
+        if (text.isEmpty()) {
             return TransformedText(text, OffsetMapping.Identity)
         }
-        val highlighted = SyntaxHighlighter.highlight(text.text, language, isDarkTheme)
-        return TransformedText(highlighted, OffsetMapping.Identity)
+        val base = if (syntaxHighlightEnabled && language != FileLanguage.TEXT) {
+            SyntaxHighlighter.highlight(text.text, language, isDarkTheme)
+        } else {
+            AnnotatedString(text.text)
+        }
+        if (searchMatches.isEmpty()) {
+            return TransformedText(base, OffsetMapping.Identity)
+        }
+
+        val otherMatchBg = if (isDarkTheme) Color(0xFF78350F) else Color(0xFFFFF176)
+        val otherMatchFg = if (isDarkTheme) Color(0xFFFEF3C7) else Color(0xFF1E293B)
+        val activeMatchBg = if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFFF59E0B)
+        val activeMatchFg = Color(0xFF0F172A)
+
+        val builder = AnnotatedString.Builder(base)
+        val maxLen = text.text.length
+        searchMatches.forEachIndexed { idx, range ->
+            val start = range.first.coerceIn(0, maxLen)
+            val end = (range.last + 1).coerceIn(start, maxLen)
+            if (start < end) {
+                val isActive = idx == activeMatchIndex
+                builder.addStyle(
+                    style = SpanStyle(
+                        background = if (isActive) activeMatchBg else otherMatchBg,
+                        color = if (isActive) activeMatchFg else otherMatchFg,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold
+                    ),
+                    start = start,
+                    end = end
+                )
+            }
+        }
+        return TransformedText(builder.toAnnotatedString(), OffsetMapping.Identity)
     }
 }
 

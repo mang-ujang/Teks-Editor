@@ -5,6 +5,7 @@ import androidx.room.PrimaryKey
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.math.ceil
 
 @Entity(tableName = "notes")
@@ -18,7 +19,11 @@ data class Note(
     val isPinned: Boolean = false,
     val isHidden: Boolean = false,
     val notePassword: String = "",
-    val fileLanguage: String = "text"
+    val fileLanguage: String = "text",
+    val folder: String = "",
+    val tags: String = "",
+    val isTrashed: Boolean = false,
+    val trashedAt: Long? = null
 ) {
     val languageEnum: FileLanguage
         get() {
@@ -28,6 +33,19 @@ data class Note(
             } else {
                 FileLanguage.detectFromFileNameOrContent(title, content)
             }
+        }
+
+    val tagList: List<String>
+        get() = tags.split(",")
+            .map { it.trim().removePrefix("#") }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+    val daysLeftInTrash: Int
+        get() {
+            val deletedTime = trashedAt ?: return 30
+            val elapsedDays = TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis() - deletedTime).toInt()
+            return (30 - elapsedDays).coerceIn(0, 30)
         }
 
     val wordCount: Int
@@ -62,9 +80,18 @@ data class Note(
 
     val previewSnippet: String
         get() {
-            if (notePassword.isNotBlank()) return "🔒 Catatan ini dilindungi password"
+            if (notePassword.isNotBlank()) return "Catatan ini dilindungi password"
             if (content.isBlank()) return "Catatan kosong"
             val cleaned = content.trim().replace("\\s+".toRegex(), " ")
             return if (cleaned.length > 140) cleaned.take(140) + "…" else cleaned
         }
+
+    companion object {
+        fun formatTags(tags: Collection<String>): String {
+            return tags.map { it.trim().removePrefix("#") }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(", ")
+        }
+    }
 }

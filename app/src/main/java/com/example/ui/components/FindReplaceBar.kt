@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -48,6 +48,7 @@ fun FindReplaceBar(
     onReplaceQueryChange: (String) -> Unit,
     matchCount: Int,
     currentMatchIndex: Int,
+    activeMatchLine: Int? = null,
     onNextMatch: () -> Unit,
     onPrevMatch: () -> Unit,
     onReplaceCurrent: () -> Unit,
@@ -92,12 +93,16 @@ fun FindReplaceBar(
                         },
                         trailingIcon = {
                             if (findQuery.isNotEmpty()) {
-                                Text(
-                                    text = if (matchCount > 0) "${currentMatchIndex + 1}/$matchCount" else "0",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (matchCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.padding(end = 8.dp)
-                                )
+                                IconButton(
+                                    onClick = { onFindQueryChange("") },
+                                    modifier = Modifier.testTag("find_clear_button")
+                                ) {
+                                    Icon(
+                                        Icons.Default.Clear,
+                                        contentDescription = "Hapus pencarian",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         },
                         singleLine = true,
@@ -105,7 +110,6 @@ fun FindReplaceBar(
                         keyboardActions = KeyboardActions(onNext = { onNextMatch() }),
                         modifier = Modifier
                             .weight(1f)
-                            .height(52.dp)
                             .testTag("find_input"),
                         shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -114,29 +118,73 @@ fun FindReplaceBar(
                         )
                     )
 
-                    Spacer(modifier = Modifier.width(6.dp))
-
                     IconButton(
                         onClick = onPrevMatch,
                         enabled = matchCount > 0,
-                        modifier = Modifier.size(38.dp).testTag("find_prev_button")
+                        modifier = Modifier.testTag("find_prev_button")
                     ) {
-                        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Sebelumnya")
+                        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Hasil Sebelumnya")
                     }
 
                     IconButton(
                         onClick = onNextMatch,
                         enabled = matchCount > 0,
-                        modifier = Modifier.size(38.dp).testTag("find_next_button")
+                        modifier = Modifier.testTag("find_next_button")
                     ) {
-                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Berikutnya")
+                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Hasil Berikutnya")
                     }
 
                     IconButton(
                         onClick = onClose,
-                        modifier = Modifier.size(38.dp).testTag("find_close_button")
+                        modifier = Modifier.testTag("find_close_button")
                     ) {
                         Icon(Icons.Default.Close, contentDescription = "Tutup Cari & Ganti")
+                    }
+                }
+
+                // Clear match count & active line status strip
+                if (findQuery.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (matchCount > 0) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.errorContainer
+                            }
+                        ) {
+                            Text(
+                                text = if (matchCount > 0) {
+                                    "Ditemukan $matchCount hasil (${currentMatchIndex + 1}/$matchCount)"
+                                } else {
+                                    "0 hasil ditemukan"
+                                },
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (matchCount > 0) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                },
+                                modifier = Modifier
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .testTag("find_match_count_text")
+                            )
+                        }
+
+                        if (matchCount > 0 && activeMatchLine != null) {
+                            Text(
+                                text = "Baris $activeMatchLine",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
 
@@ -154,7 +202,6 @@ fun FindReplaceBar(
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
-                            .height(52.dp)
                             .testTag("replace_input"),
                         shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -168,7 +215,7 @@ fun FindReplaceBar(
                     FilledTonalButton(
                         onClick = onReplaceCurrent,
                         enabled = matchCount > 0,
-                        modifier = Modifier.height(44.dp).testTag("replace_button"),
+                        modifier = Modifier.testTag("replace_button"),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = ButtonDefaults.ButtonWithIconContentPadding
                     ) {
@@ -180,7 +227,7 @@ fun FindReplaceBar(
                     FilledTonalButton(
                         onClick = onReplaceAll,
                         enabled = matchCount > 0,
-                        modifier = Modifier.height(44.dp).testTag("replace_all_button"),
+                        modifier = Modifier.testTag("replace_all_button"),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = ButtonDefaults.ButtonWithIconContentPadding
                     ) {

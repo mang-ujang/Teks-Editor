@@ -27,7 +27,7 @@ class ExampleRobolectricTest {
     fun `read string from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("Text Editor", appName)
+        assertEquals("Teks Editor", appName)
     }
 
     @Test
@@ -146,5 +146,57 @@ class ExampleRobolectricTest {
         )
         assertEquals("def hello():\n    return \"world\"", highlightedPy.text)
         assertTrue(highlightedPy.spanStyles.isNotEmpty())
+    }
+
+    @Test
+    fun `verify folders tags trash bin and batch move operations`() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = AppDatabase.getDatabase(context)
+            val repo = NoteRepository(context, db.noteDao())
+
+            val id1 = repo.saveNote(
+                Note(
+                    title = "Bab 1 - Pembuka",
+                    content = "Draf novel pertama.",
+                    folder = "Novel",
+                    tags = "fiksi, bab-1"
+                )
+            )
+            val id2 = repo.saveNote(
+                Note(
+                    title = "Bab 2 - Konflik",
+                    content = "Draf lanjutan.",
+                    folder = "Draf",
+                    tags = "fiksi"
+                )
+            )
+
+            // Batch move both notes to "Buku Baru" and add tag "revisi"
+            repo.moveNotesToFolder(listOf(id1, id2), "Buku Baru")
+            repo.addTagsToNotes(listOf(id1, id2), listOf("revisi"))
+
+            val moved1 = repo.getNoteById(id1)!!
+            val moved2 = repo.getNoteById(id2)!!
+            assertEquals("Buku Baru", moved1.folder)
+            assertEquals("Buku Baru", moved2.folder)
+            assertTrue(moved1.tagList.contains("revisi"))
+            assertTrue(moved2.tagList.contains("revisi"))
+
+            // Move to trash and confirm excluded from active list and present in trash
+            repo.moveNotesToTrash(listOf(id1, id2))
+            val activeIds = repo.getActiveNotes().first().map { it.id }
+            val trashedIds = repo.getTrashedNotes().first().map { it.id }
+            assertFalse(activeIds.contains(id1))
+            assertTrue(trashedIds.contains(id1))
+            assertTrue(trashedIds.contains(id2))
+
+            // Restore one note and permanently delete the other
+            repo.restoreNotesFromTrash(listOf(id1))
+            val restoredIds = repo.getActiveNotes().first().map { it.id }
+            assertTrue(restoredIds.contains(id1))
+
+            repo.deleteNotesPermanently(listOf(id1, id2))
+        }
     }
 }

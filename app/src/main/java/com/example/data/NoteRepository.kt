@@ -22,6 +22,7 @@ import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -80,6 +81,44 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
     )
     val hiddenNotesPin = _hiddenNotesPin.asStateFlow()
 
+    private val _customFolders = MutableStateFlow(loadCustomFolders())
+    val customFolders = _customFolders.asStateFlow()
+
+    private fun loadCustomFolders(): List<String> {
+        val saved = prefs.getStringSet("custom_folders", null)
+        return (saved ?: setOf("Draf", "Buku", "Catatan"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .sortedBy { it.lowercase() }
+    }
+
+    private fun saveCustomFolders(folders: Collection<String>) {
+        val cleaned = folders.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() }
+        prefs.edit().putStringSet("custom_folders", cleaned.toSet()).apply()
+        _customFolders.value = cleaned
+    }
+
+    fun addCustomFolder(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        saveCustomFolders(_customFolders.value + trimmed)
+    }
+
+    suspend fun renameFolder(oldName: String, newName: String) = withContext(Dispatchers.IO) {
+        val trimmedNew = newName.trim()
+        if (oldName.isBlank() || trimmedNew.isEmpty() || oldName == trimmedNew) return@withContext
+        noteDao.renameFolder(oldName, trimmedNew)
+        val updated = _customFolders.value.map { if (it.equals(oldName, ignoreCase = true)) trimmedNew else it } + trimmedNew
+        saveCustomFolders(updated)
+    }
+
+    suspend fun deleteFolder(folderName: String) = withContext(Dispatchers.IO) {
+        if (folderName.isBlank()) return@withContext
+        noteDao.renameFolder(folderName, "")
+        val updated = _customFolders.value.filterNot { it.equals(folderName, ignoreCase = true) }
+        saveCustomFolders(updated)
+    }
+
     fun getActiveNotes(query: String = ""): Flow<List<Note>> {
         return if (query.isBlank()) {
             noteDao.getActiveNotesFlow()
@@ -95,6 +134,8 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
             noteDao.searchHiddenNotesFlow(query.trim())
         }
     }
+
+    fun getTrashedNotes(): Flow<List<Note>> = noteDao.getTrashedNotesFlow()
 
     fun getAllNotesFlow(): Flow<List<Note>> = noteDao.getAllNotesFlow()
 
@@ -122,7 +163,15 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
         } else {
             note.fileLanguage
         }
-        val normalized = note.copy(fileLanguage = detectedLang)
+        val cleanedFolder = note.folder.trim()
+        if (cleanedFolder.isNotEmpty() && cleanedFolder !in _customFolders.value) {
+            addCustomFolder(cleanedFolder)
+        }
+        val normalized = note.copy(
+            fileLanguage = detectedLang,
+            folder = cleanedFolder,
+            tags = Note.formatTags(note.tagList)
+        )
         if (normalized.id == 0L) {
             noteDao.insert(
                 normalized.copy(
@@ -144,12 +193,74 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
         noteDao.deleteById(id)
     }
 
+    suspend fun deleteNotesPermanently(ids: List<Long>) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        noteDao.deleteByIds(ids)
+    }
+
+    suspend fun moveNotesToTrash(ids: List<Long>) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        noteDao.moveToTrash(ids, System.currentTimeMillis())
+    }
+
+    suspend fun restoreNotesFromTrash(ids: List<Long>) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        noteDao.restoreFromTrash(ids, System.currentTimeMillis())
+    }
+
+    suspend fun emptyTrash() = withContext(Dispatchers.IO) {
+        noteDao.emptyTrash()
+    }
+
+    suspend fun purgeExpiredTrash(retentionDays: Long = 30L) = withContext(Dispatchers.IO) {
+        val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(retentionDays)
+        noteDao.purgeExpiredTrash(cutoff)
+    }
+
+    suspend fun moveNotesToFolder(ids: List<Long>, folder: String) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        val trimmed = folder.trim()
+        if (trimmed.isNotEmpty()) {
+            addCustomFolder(trimmed)
+        }
+        noteDao.updateFolderForIds(ids, trimmed)
+    }
+
+    suspend fun updateNoteFolderAndTags(id: Long, folder: String, tags: Collection<String>) = withContext(Dispatchers.IO) {
+        val trimmedFolder = folder.trim()
+        if (trimmedFolder.isNotEmpty()) {
+            addCustomFolder(trimmedFolder)
+        }
+        noteDao.updateFolderAndTags(id, trimmedFolder, Note.formatTags(tags))
+    }
+
+    suspend fun addTagsToNotes(ids: List<Long>, tagsToAdd: Collection<String>) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty() || tagsToAdd.isEmpty()) return@withContext
+        val normalizedNew = tagsToAdd.map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }
+        if (normalizedNew.isEmpty()) return@withContext
+        for (id in ids) {
+            val existing = noteDao.getNoteById(id) ?: continue
+            val merged = Note.formatTags(existing.tagList + normalizedNew)
+            noteDao.updateTags(id, merged)
+        }
+    }
+
     suspend fun setHidden(id: Long, isHidden: Boolean) = withContext(Dispatchers.IO) {
         noteDao.setHidden(id, isHidden)
     }
 
+    suspend fun setHiddenForNotes(ids: List<Long>, isHidden: Boolean) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        noteDao.setHiddenForIds(ids, isHidden)
+    }
+
     suspend fun setPinned(id: Long, isPinned: Boolean) = withContext(Dispatchers.IO) {
         noteDao.setPinned(id, isPinned)
+    }
+
+    suspend fun setPinnedForNotes(ids: List<Long>, isPinned: Boolean) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        noteDao.setPinnedForIds(ids, isPinned)
     }
 
     suspend fun renameNote(id: Long, newTitle: String) = withContext(Dispatchers.IO) {
@@ -225,7 +336,7 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
 
     suspend fun createLocalBackupZip(): BackupArchiveInfo = withContext(Dispatchers.IO) {
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val zipFile = File(getBackupsDirectory(), "TextEditor_Backup_$timestamp.zip")
+        val zipFile = File(getBackupsDirectory(), "TeksEditor_Backup_$timestamp.zip")
         FileOutputStream(zipFile).use { fos ->
             writeBackupZipToStream(fos)
         }
@@ -261,7 +372,7 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
     }
 
     private suspend fun writeBackupZipToStream(outputStream: OutputStream) {
-        val allNotes = noteDao.getAllNotesList()
+        val allNotes = noteDao.getAllNotesList().filterNot { it.isTrashed }
         val manifestArray = JSONArray()
 
         ZipOutputStream(BufferedOutputStream(outputStream)).use { zos ->
@@ -297,14 +408,16 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
                     put("isHidden", note.isHidden)
                     put("notePassword", note.notePassword)
                     put("fileLanguage", note.fileLanguage)
+                    put("folder", note.folder)
+                    put("tags", note.tags)
                     put("entryPath", entryPath)
                 }
                 manifestArray.put(metaObj)
             }
 
             val rootManifest = JSONObject().apply {
-                put("app", "Text Editor")
-                put("version", 2)
+                put("app", "Teks Editor")
+                put("version", 3)
                 put("exportedAt", System.currentTimeMillis())
                 put("noteCount", allNotes.size)
                 put("notes", manifestArray)
@@ -372,9 +485,15 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
                     "fileLanguage",
                     FileLanguage.detectFromFileNameOrContent(title, content).id
                 )
+                val folder = obj.optString("folder", "").trim()
+                val tags = obj.optString("tags", "")
+
+                if (folder.isNotEmpty()) {
+                    addCustomFolder(folder)
+                }
 
                 val duplicate = existingNotes.firstOrNull {
-                    it.title == title && it.content == content && it.isHidden == isHidden
+                    it.title == title && it.content == content && it.isHidden == isHidden && !it.isTrashed
                 }
                 if (duplicate == null) {
                     noteDao.insert(
@@ -386,20 +505,21 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
                             isPinned = isPinned,
                             isHidden = isHidden,
                             notePassword = notePassword,
-                            fileLanguage = fileLanguage
+                            fileLanguage = fileLanguage,
+                            folder = folder,
+                            tags = tags
                         )
                     )
                     restoredCount++
                 }
             }
         } else {
-            // Fallback: ZIP archive without backup_metadata.json (e.g., standard zip of source code or text files)
             for ((entryName, content) in rawFiles) {
                 val cleanTitle = entryName.substringAfterLast("/")
                 val isHidden = entryName.startsWith("hidden/")
                 val detectedLang = FileLanguage.detectFromFileNameOrContent(cleanTitle, content)
                 val duplicate = existingNotes.firstOrNull {
-                    it.title == cleanTitle && it.content == content
+                    it.title == cleanTitle && it.content == content && !it.isTrashed
                 }
                 if (duplicate == null) {
                     noteDao.insert(
@@ -432,7 +552,7 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
 
     // ------------------- IMPORT / OPEN EXTERNAL CODE & CONFIG FILES -------------------
 
-    suspend fun importExternalFileFromUri(uri: Uri): Note? = withContext(Dispatchers.IO) {
+    suspend fun importExternalFileFromUri(uri: Uri, targetFolder: String = ""): Note? = withContext(Dispatchers.IO) {
         val fileName = resolveDisplayName(uri) ?: "Imported_File.txt"
         val inputStream = context.contentResolver.openInputStream(uri) ?: return@withContext null
         val content = inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -442,7 +562,8 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
             content = content,
             createdAt = System.currentTimeMillis(),
             updatedAt = System.currentTimeMillis(),
-            fileLanguage = language.id
+            fileLanguage = language.id,
+            folder = targetFolder.trim()
         )
         val newId = noteDao.insert(note)
         noteDao.getNoteById(newId)

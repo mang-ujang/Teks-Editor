@@ -39,10 +39,12 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindReplace
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Preview
@@ -74,15 +76,19 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -100,8 +106,11 @@ import com.example.data.AppThemeMode
 import com.example.data.FileLanguage
 import com.example.data.Note
 import com.example.ui.components.FindReplaceBar
+import com.example.ui.components.NoteOrganizeDialog
 import com.example.ui.components.NoteStatsDialog
 import com.example.ui.components.SetNotePasswordDialog
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LoraFontFamily
 import com.example.ui.util.SyntaxHighlightTransformation
 import com.example.ui.viewmodel.NoteViewModel
 import com.example.ui.viewmodel.SaveStatus
@@ -119,6 +128,10 @@ fun TextEditorScreen(
     val editorTitle by viewModel.editorTitle.collectAsState()
     val editorContent by viewModel.editorContent.collectAsState()
     val editorLanguage by viewModel.editorLanguage.collectAsState()
+    val editorFolder by viewModel.editorFolder.collectAsState()
+    val editorTags by viewModel.editorTags.collectAsState()
+    val availableFolders by viewModel.availableFolders.collectAsState()
+    val allKnownTags by viewModel.allKnownTags.collectAsState()
     val saveStatus by viewModel.saveStatus.collectAsState()
     val lastAutoSaveTimeText by viewModel.lastAutoSaveTimeText.collectAsState()
     val fontSizeSp by viewModel.fontSizeSp.collectAsState()
@@ -138,6 +151,7 @@ fun TextEditorScreen(
     val replaceQuery by viewModel.replaceQuery.collectAsState()
     val matches by viewModel.matches.collectAsState()
     val currentMatchIndex by viewModel.currentMatchIndex.collectAsState()
+    val scrollToMatchTrigger by viewModel.scrollToMatchTrigger.collectAsState()
 
     val isFullScreen by viewModel.isFullScreen.collectAsState()
     val isReaderMode by viewModel.isReaderMode.collectAsState()
@@ -147,6 +161,7 @@ fun TextEditorScreen(
     var showLanguageMenu by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var showEditorPasswordDialog by remember { mutableStateOf(false) }
+    var showEditorOrganizeDialog by remember { mutableStateOf(false) }
 
     val isDark = when (themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -195,15 +210,37 @@ fun TextEditorScreen(
         return
     }
 
-    val visualTransformation = remember(editorLanguage, isDark, syntaxHighlightEnabled) {
-        if (syntaxHighlightEnabled && editorLanguage != FileLanguage.TEXT) {
-            SyntaxHighlightTransformation(editorLanguage, isDark)
+    val activeSearchMatches = if (isFindReplaceVisible && findQuery.isNotEmpty()) matches else emptyList()
+    val activeMatchLine = remember(activeSearchMatches, currentMatchIndex, editorContent.text) {
+        if (activeSearchMatches.isNotEmpty() && currentMatchIndex in activeSearchMatches.indices) {
+            val offset = activeSearchMatches[currentMatchIndex].first.coerceIn(0, editorContent.text.length)
+            editorContent.text.substring(0, offset).count { it == '\n' } + 1
+        } else {
+            null
+        }
+    }
+
+    val visualTransformation = remember(
+        editorLanguage,
+        isDark,
+        syntaxHighlightEnabled,
+        activeSearchMatches,
+        currentMatchIndex
+    ) {
+        if ((syntaxHighlightEnabled && editorLanguage != FileLanguage.TEXT) || activeSearchMatches.isNotEmpty()) {
+            SyntaxHighlightTransformation(
+                language = editorLanguage,
+                isDarkTheme = isDark,
+                syntaxHighlightEnabled = syntaxHighlightEnabled,
+                searchMatches = activeSearchMatches,
+                activeMatchIndex = if (activeSearchMatches.isNotEmpty()) currentMatchIndex else -1
+            )
         } else {
             VisualTransformation.None
         }
     }
 
-    val editorFontFamily = if (editorLanguage.isCodeFormat) FontFamily.Monospace else FontFamily.Default
+    val editorFontFamily = if (editorLanguage.isCodeFormat) JetBrainsMonoFontFamily else LoraFontFamily
 
     // Compute current cursor line & column and total logical lines
     val cursorOffset = editorContent.selection.start.coerceIn(0, editorContent.text.length)
@@ -412,6 +449,14 @@ fun TextEditorScreen(
                                 onDismissRequest = { showMenu = false }
                             ) {
                                 DropdownMenuItem(
+                                    text = { Text("Atur Folder & Tag") },
+                                    leadingIcon = { Icon(Icons.Default.Label, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showEditorOrganizeDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Pilih Bahasa / Format Sintaks (${editorLanguage.badge})") },
                                     leadingIcon = { Icon(Icons.Default.Code, contentDescription = null) },
                                     onClick = {
@@ -566,12 +611,71 @@ fun TextEditorScreen(
                 onReplaceQueryChange = { viewModel.onReplaceQueryChange(it) },
                 matchCount = matches.size,
                 currentMatchIndex = currentMatchIndex,
+                activeMatchLine = activeMatchLine,
                 onNextMatch = { viewModel.findNext() },
                 onPrevMatch = { viewModel.findPrevious() },
                 onReplaceCurrent = { viewModel.replaceCurrent() },
                 onReplaceAll = { viewModel.replaceAll() },
                 onClose = { viewModel.isFindReplaceVisible.value = false }
             )
+
+            // Compact Folder & Tags Metadata Strip for quick organization while writing
+            if (!isFullScreen) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (editorFolder.isNotBlank()) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                        },
+                        modifier = Modifier
+                            .clickable { showEditorOrganizeDialog = true }
+                            .testTag("editor_folder_tag_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Folder,
+                                contentDescription = "Atur Folder dan Tag",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = editorFolder.ifBlank { "Tambah Folder / Tag" },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    editorTags.forEach { tag ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.clickable { showEditorOrganizeDialog = true }
+                        ) {
+                            Text(
+                                text = "#$tag",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+            }
 
             // Quick Coding Symbol Toolbar (shown when editing source code, config, or Markdown)
             if (editorLanguage != FileLanguage.TEXT && !isMarkdownPreview && !isFullScreen) {
@@ -582,10 +686,13 @@ fun TextEditorScreen(
             }
 
             // Main Editor / Markdown Preview area
+            var editorViewportHeightPx by remember { mutableIntStateOf(0) }
+            val density = LocalDensity.current
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .onSizeChanged { editorViewportHeightPx = it.height }
             ) {
                 if (isMarkdownPreview && editorLanguage == FileLanguage.MARKDOWN) {
                     MarkdownReaderPreview(
@@ -595,7 +702,36 @@ fun TextEditorScreen(
                 } else {
                     val scrollState = rememberScrollState()
                     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-                    val lineHeightSp = (fontSizeSp * 1.55f).sp
+                    val lineHeightSp = (fontSizeSp * if (editorLanguage.isCodeFormat) 1.55f else 1.68f).sp
+                    val topPaddingPx = remember(density) { with(density) { 8.dp.toPx() } }
+
+                    // Automatically scroll the active search match into clear view on screen
+                    LaunchedEffect(
+                        scrollToMatchTrigger,
+                        textLayoutResult != null,
+                        editorViewportHeightPx
+                    ) {
+                        val layout = textLayoutResult ?: return@LaunchedEffect
+                        if (!isFindReplaceVisible || activeSearchMatches.isEmpty()) return@LaunchedEffect
+                        if (currentMatchIndex !in activeSearchMatches.indices) return@LaunchedEffect
+
+                        val targetRange = activeSearchMatches[currentMatchIndex]
+                        val textLength = layout.layoutInput.text.length
+                        if (textLength == 0) return@LaunchedEffect
+
+                        val safeOffset = targetRange.first.coerceIn(0, textLength - 1)
+                        val matchBox = layout.getBoundingBox(safeOffset)
+                        val matchTopY = topPaddingPx + matchBox.top
+                        val desiredOffsetFromTop = if (editorViewportHeightPx > 0) {
+                            editorViewportHeightPx * 0.30f
+                        } else {
+                            120f
+                        }
+                        val targetScrollY = (matchTopY - desiredOffsetFromTop)
+                            .toInt()
+                            .coerceIn(0, scrollState.maxValue)
+                        scrollState.animateScrollTo(targetScrollY)
+                    }
 
                     Row(
                         modifier = Modifier
@@ -763,6 +899,25 @@ fun TextEditorScreen(
             onDismiss = { viewModel.isStatsDialogOpen.value = false }
         )
     }
+
+    // Folder & Tags Organizer Dialog
+    if (showEditorOrganizeDialog) {
+        val noteId = currentNoteId
+        if (noteId != null) {
+            NoteOrganizeDialog(
+                noteTitle = editorTitle,
+                initialFolder = editorFolder,
+                initialTags = editorTags,
+                availableFolders = availableFolders,
+                availableTags = allKnownTags,
+                onSave = { folder, tags ->
+                    viewModel.updateNoteFolderAndTags(noteId, folder, tags)
+                    showEditorOrganizeDialog = false
+                },
+                onDismiss = { showEditorOrganizeDialog = false }
+            )
+        }
+    }
 }
 
 @Composable
@@ -823,7 +978,7 @@ private fun LineNumberGutter(
                 style = TextStyle(
                     fontSize = fontSizeSp.sp,
                     lineHeight = lineHeightSp,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
                     color = if (isCurrent) {
                         MaterialTheme.colorScheme.primary

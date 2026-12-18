@@ -1,3 +1,18 @@
 <resources>
-    <string name="app_name">Text Editor</string>
+    <string name="app_name">Teks Editor</string>
+    <string name="menu_more_options">Menu Lainnya</string>
+    <string name="menu_settings">Pengaturan</string>
+    <string name="menu_global_search">Pencarian Seluruh Teks</string>
+    <string name="menu_backup">Backup &amp; Restore</string>
+    <string name="menu_file_manager">Akses File Manager</string>
+    <string name="menu_manage_folders">Kelola Folder</string>
+    <string name="menu_multi_select">Pilih Banyak</string>
+    <string name="menu_trash_bin">Sampah</string>
+    <string name="action_move_folder">Pindah</string>
+    <string name="action_add_tag">Tag</string>
+    <string name="action_pin">Sematkan</string>
+    <string name="action_hide">Sembunyi</string>
+    <string name="action_trash">Hapus</string>
+    <string name="action_restore">Pulihkan</string>
+    <string name="action_delete_forever">Hapus Permanen</string>
 </resources>
