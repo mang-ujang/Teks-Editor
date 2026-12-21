@@ -267,6 +267,19 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
         noteDao.updateTitle(id, newTitle)
     }
 
+    suspend fun updateWordGoal(id: Long, wordGoal: Int) = withContext(Dispatchers.IO) {
+        noteDao.updateWordGoal(id, wordGoal.coerceAtLeast(0))
+    }
+
+    suspend fun updateLastReadPage(id: Long, pageIndex: Int) = withContext(Dispatchers.IO) {
+        noteDao.updateLastReadPage(id, pageIndex.coerceAtLeast(0))
+    }
+
+    suspend fun updateBookmarkedPages(id: Long, pages: Set<Int>) = withContext(Dispatchers.IO) {
+        val serialized = pages.filter { it >= 0 }.sorted().joinToString(",")
+        noteDao.updateBookmarkedPages(id, serialized)
+    }
+
     fun setThemeMode(mode: AppThemeMode) {
         prefs.edit().putInt("theme_mode", mode.ordinal).apply()
         _themeMode.value = mode
@@ -410,6 +423,9 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
                     put("fileLanguage", note.fileLanguage)
                     put("folder", note.folder)
                     put("tags", note.tags)
+                    put("wordGoal", note.wordGoal)
+                    put("lastReadPage", note.lastReadPage)
+                    put("bookmarkedPages", note.bookmarkedPages)
                     put("entryPath", entryPath)
                 }
                 manifestArray.put(metaObj)
@@ -417,7 +433,7 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
 
             val rootManifest = JSONObject().apply {
                 put("app", "Teks Editor")
-                put("version", 3)
+                put("version", 4)
                 put("exportedAt", System.currentTimeMillis())
                 put("noteCount", allNotes.size)
                 put("notes", manifestArray)
@@ -487,6 +503,9 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
                 )
                 val folder = obj.optString("folder", "").trim()
                 val tags = obj.optString("tags", "")
+                val wordGoal = obj.optInt("wordGoal", 0)
+                val lastReadPage = obj.optInt("lastReadPage", 0)
+                val bookmarkedPages = obj.optString("bookmarkedPages", "")
 
                 if (folder.isNotEmpty()) {
                     addCustomFolder(folder)
@@ -507,7 +526,10 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
                             notePassword = notePassword,
                             fileLanguage = fileLanguage,
                             folder = folder,
-                            tags = tags
+                            tags = tags,
+                            wordGoal = wordGoal,
+                            lastReadPage = lastReadPage,
+                            bookmarkedPages = bookmarkedPages
                         )
                     )
                     restoredCount++

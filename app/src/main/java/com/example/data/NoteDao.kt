@@ -96,4 +96,13 @@ interface NoteDao {
 
     @Query("DELETE FROM notes WHERE isTrashed = 1 AND trashedAt IS NOT NULL AND trashedAt < :cutoffTimestamp")
     suspend fun purgeExpiredTrash(cutoffTimestamp: Long)
+
+    @Query("UPDATE notes SET wordGoal = :wordGoal WHERE id = :id")
+    suspend fun updateWordGoal(id: Long, wordGoal: Int)
+
+    @Query("UPDATE notes SET lastReadPage = :pageIndex WHERE id = :id")
+    suspend fun updateLastReadPage(id: Long, pageIndex: Int)
+
+    @Query("UPDATE notes SET bookmarkedPages = :bookmarkedPages WHERE id = :id")
+    suspend fun updateBookmarkedPages(id: Long, bookmarkedPages: String)
 }

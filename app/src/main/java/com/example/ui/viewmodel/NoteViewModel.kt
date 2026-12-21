@@ -12,6 +12,7 @@ import com.example.data.BackupArchiveInfo
 import com.example.data.FileLanguage
 import com.example.data.Note
 import com.example.data.NoteRepository
+import com.example.ui.util.DocumentExporter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -351,6 +352,17 @@ class NoteViewModel(
     val matches = MutableStateFlow<List<IntRange>>(emptyList())
     private val _scrollToMatchTrigger = MutableStateFlow(0)
     val scrollToMatchTrigger = _scrollToMatchTrigger.asStateFlow()
+
+    // Outline Jump trigger (char offset + counter)
+    private val _outlineJumpOffset = MutableStateFlow<Pair<Int, Int>?>(null)
+    val outlineJumpOffset = _outlineJumpOffset.asStateFlow()
+
+    // Long-form writing goal & Flip Book reader persistence
+    private val _editorWordGoal = MutableStateFlow(0)
+    val editorWordGoal = _editorWordGoal.asStateFlow()
+
+    private val _readerBookmarkedPages = MutableStateFlow<Set<Int>>(emptySet())
+    val readerBookmarkedPages = _readerBookmarkedPages.asStateFlow()
 
     // Fullscreen and Reader mode
     val isFullScreen = MutableStateFlow(false)
@@ -740,6 +752,8 @@ class NoteViewModel(
             _editorLanguage.value = note.languageEnum
             _editorFolder.value = note.folder
             _editorTags.value = note.tagList
+            _editorWordGoal.value = note.wordGoal
+            _readerBookmarkedPages.value = note.bookmarkedPageSet
             _isCurrentNoteHidden.value = note.isHidden
             _isCurrentNotePinned.value = note.isPinned
             _currentNotePassword.value = note.notePassword
@@ -770,7 +784,7 @@ class NoteViewModel(
 
             isFullScreen.value = false
             isReaderMode.value = false
-            readerCurrentPage.value = 0
+            readerCurrentPage.value = note.lastReadPage.coerceAtLeast(0)
         }
     }
 
@@ -814,6 +828,110 @@ class NoteViewModel(
         val newText = current.text.substring(0, start) + snippet + current.text.substring(end)
         val newCursor = start + snippet.length
         onContentChange(TextFieldValue(newText, TextRange(newCursor)))
+    }
+
+    fun applyInlineFormatting(prefix: String, suffix: String = prefix, placeholder: String = "teks") {
+        val current = _editorContent.value
+        val start = current.selection.min.coerceIn(0, current.text.length)
+        val end = current.selection.max.coerceIn(0, current.text.length)
+        val selected = current.text.substring(start, end)
+        val wrapped = if (selected.isNotEmpty()) {
+            "$prefix$selected$suffix"
+        } else {
+            "$prefix$placeholder$suffix"
+        }
+        val newText = current.text.substring(0, start) + wrapped + current.text.substring(end)
+        val newSelection = if (selected.isNotEmpty()) {
+            TextRange(start + wrapped.length)
+        } else {
+            TextRange(start + prefix.length, start + prefix.length + placeholder.length)
+        }
+        onContentChange(TextFieldValue(newText, newSelection))
+    }
+
+    fun applyLinePrefix(prefix: String) {
+        val current = _editorContent.value
+        val text = current.text
+        val cursor = current.selection.min.coerceIn(0, text.length)
+        val lineStart = text.lastIndexOf('\n', (cursor - 1).coerceAtLeast(0)).let {
+            if (it == -1 || cursor == 0) 0 else it + 1
+        }
+        val newText = text.substring(0, lineStart) + prefix + text.substring(lineStart)
+        val newCursor = (cursor + prefix.length).coerceIn(0, newText.length)
+        onContentChange(TextFieldValue(newText, TextRange(newCursor)))
+    }
+
+    fun jumpToOutlineOffset(charOffset: Int) {
+        isMarkdownPreviewMode.value = false
+        val safeOffset = charOffset.coerceIn(0, _editorContent.value.text.length)
+        _editorContent.value = _editorContent.value.copy(selection = TextRange(safeOffset))
+        val nextCounter = (_outlineJumpOffset.value?.second ?: 0) + 1
+        _outlineJumpOffset.value = safeOffset to nextCounter
+    }
+
+    fun setCurrentNoteWordGoal(goal: Int) {
+        val cleaned = goal.coerceAtLeast(0)
+        _editorWordGoal.value = cleaned
+        val noteId = _currentNoteId.value ?: return
+        viewModelScope.launch {
+            repository.updateWordGoal(noteId, cleaned)
+        }
+    }
+
+    fun onReaderPageChanged(pageIndex: Int) {
+        val safePage = pageIndex.coerceAtLeast(0)
+        readerCurrentPage.value = safePage
+        val noteId = _currentNoteId.value ?: return
+        viewModelScope.launch {
+            repository.updateLastReadPage(noteId, safePage)
+        }
+    }
+
+    fun toggleBookmarkPage(pageIndex: Int) {
+        val safePage = pageIndex.coerceAtLeast(0)
+        val currentSet = _readerBookmarkedPages.value
+        val updated = if (safePage in currentSet) currentSet - safePage else currentSet + safePage
+        _readerBookmarkedPages.value = updated
+        val noteId = _currentNoteId.value ?: return
+        viewModelScope.launch {
+            repository.updateBookmarkedPages(noteId, updated)
+        }
+    }
+
+    fun exportCurrentNoteAsPdf(context: Context, uri: Uri, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = try {
+                DocumentExporter.exportToPdfUri(
+                    context = context,
+                    uri = uri,
+                    title = _editorTitle.value,
+                    content = _editorContent.value.text,
+                    folder = _editorFolder.value,
+                    tags = _editorTags.value
+                )
+            } catch (_: Exception) {
+                false
+            }
+            onResult(ok)
+        }
+    }
+
+    fun exportCurrentNoteAsMarkdown(context: Context, uri: Uri, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = try {
+                DocumentExporter.exportToMarkdownUri(
+                    context = context,
+                    uri = uri,
+                    title = _editorTitle.value,
+                    content = _editorContent.value.text,
+                    folder = _editorFolder.value,
+                    tags = _editorTags.value
+                )
+            } catch (_: Exception) {
+                false
+            }
+            onResult(ok)
+        }
     }
 
     fun undo() {
@@ -879,7 +997,10 @@ class NoteViewModel(
                 folder = _editorFolder.value,
                 tags = Note.formatTags(_editorTags.value),
                 isTrashed = current?.isTrashed ?: false,
-                trashedAt = current?.trashedAt
+                trashedAt = current?.trashedAt,
+                wordGoal = _editorWordGoal.value,
+                lastReadPage = readerCurrentPage.value,
+                bookmarkedPages = _readerBookmarkedPages.value.sorted().joinToString(",")
             )
             repository.saveNote(updated)
             _saveStatus.value = SaveStatus.SAVED

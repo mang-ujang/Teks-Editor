@@ -1,11 +1,14 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AppDatabase
 import com.example.data.FileLanguage
 import com.example.data.Note
 import com.example.data.NoteRepository
+import com.example.ui.util.DocumentExporter
 import com.example.ui.util.SyntaxHighlighter
 import com.example.ui.viewmodel.NoteListTab
 import com.example.ui.viewmodel.NoteViewModel
@@ -197,6 +200,66 @@ class ExampleRobolectricTest {
             assertTrue(restoredIds.contains(id1))
 
             repo.deleteNotesPermanently(listOf(id1, id2))
+        }
+    }
+
+    @Test
+    fun `verify chapter outline parser formatting tools and reading progress persistence`() {
+        runBlocking {
+            val sampleDoc = """
+                # Pendahuluan
+                Paragraf pembuka cerita.
+                ## Latar Belakang
+                Detail cerita panjang.
+                Bab 1: Pertemuan Pertama
+                ### Catatan Kaki
+            """.trimIndent()
+
+            val outline = DocumentExporter.parseChapterOutline(sampleDoc)
+            assertEquals(4, outline.size)
+            assertEquals("Pendahuluan", outline[0].title)
+            assertEquals(1, outline[0].level)
+            assertEquals(1, outline[0].lineNumber)
+            assertEquals("Latar Belakang", outline[1].title)
+            assertEquals(2, outline[1].level)
+            assertEquals("Bab 1: Pertemuan Pertama", outline[2].title)
+            assertEquals(1, outline[2].level)
+            assertEquals("Catatan Kaki", outline[3].title)
+            assertEquals(3, outline[3].level)
+
+            assertEquals("Novel_Baru.pdf", DocumentExporter.buildSafeFileName("Novel Baru.txt", "pdf"))
+            assertEquals("Novel_Baru.md", DocumentExporter.buildSafeFileName("Novel Baru", "md"))
+
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = AppDatabase.getDatabase(context)
+            val repo = NoteRepository(context, db.noteDao())
+            val vm = NoteViewModel(repo)
+
+            // Verify formatting helpers on selected text and line prefixes
+            vm.onContentChange(TextFieldValue("Halo dunia indah", TextRange(5, 10)))
+            vm.applyInlineFormatting("**", "**")
+            assertEquals("Halo **dunia** indah", vm.editorContent.value.text)
+
+            vm.applyLinePrefix("# ")
+            assertEquals("# Halo **dunia** indah", vm.editorContent.value.text)
+
+            // Verify wordGoal, lastReadPage, and bookmarkedPages persist to Room
+            val noteId = repo.saveNote(
+                Note(
+                    title = "Naskah Novel",
+                    content = sampleDoc
+                )
+            )
+            repo.updateWordGoal(noteId, 2000)
+            repo.updateLastReadPage(noteId, 3)
+            repo.updateBookmarkedPages(noteId, setOf(1, 3, 5))
+
+            val saved = repo.getNoteById(noteId)!!
+            assertEquals(2000, saved.wordGoal)
+            assertEquals(3, saved.lastReadPage)
+            assertEquals(setOf(1, 3, 5), saved.bookmarkedPageSet)
+
+            repo.deleteNoteById(noteId)
         }
     }
 }

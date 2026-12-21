@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -15,10 +14,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +29,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,11 +46,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LoraFontFamily
@@ -61,6 +75,7 @@ import com.example.ui.theme.ReaderDarkBackground
 import com.example.ui.theme.ReaderDarkText
 import com.example.ui.theme.ReaderWarmBackground
 import com.example.ui.theme.ReaderWarmText
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,13 +83,35 @@ fun FlipBookReaderScreen(
     title: String,
     pages: List<String>,
     initialPage: Int = 0,
+    bookmarkedPages: Set<Int> = emptySet(),
     isDarkTheme: Boolean = false,
+    onPageChanged: (Int) -> Unit = {},
+    onToggleBookmark: (Int) -> Unit = {},
     onClose: () -> Unit
 ) {
     val totalPages = pages.size.coerceAtLeast(1)
     var currentPageIndex by remember { mutableIntStateOf(initialPage.coerceIn(0, totalPages - 1)) }
     var readerFontSizeSp by remember { mutableFloatStateOf(18f) }
     var isWarmPaperMode by remember { mutableStateOf(!isDarkTheme) }
+    var showBookmarksDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(totalPages) {
+        if (currentPageIndex >= totalPages) {
+            currentPageIndex = (totalPages - 1).coerceAtLeast(0)
+        }
+    }
+
+    LaunchedEffect(currentPageIndex) {
+        onPageChanged(currentPageIndex)
+    }
+
+    val validBookmarks = remember(bookmarkedPages, totalPages) {
+        bookmarkedPages.filter { it in 0 until totalPages }.sorted()
+    }
+    val isCurrentBookmarked = currentPageIndex in bookmarkedPages
+    val progressPercent = (((currentPageIndex + 1).toFloat() / totalPages.toFloat()) * 100f)
+        .roundToInt()
+        .coerceIn(1, 100)
 
     val bgColor = when {
         isWarmPaperMode -> ReaderWarmBackground
@@ -88,6 +125,8 @@ fun FlipBookReaderScreen(
         else -> MaterialTheme.colorScheme.onBackground
     }
 
+    val bookmarkAccent = if (isWarmPaperMode) Color(0xFFB45309) else MaterialTheme.colorScheme.primary
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -99,12 +138,13 @@ fun FlipBookReaderScreen(
                                 fontFamily = LoraFontFamily,
                                 fontWeight = FontWeight.Bold
                             ),
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Halaman ${currentPageIndex + 1} dari $totalPages • Ketuk layar untuk ganti halaman",
+                            text = "Halaman ${currentPageIndex + 1} dari $totalPages • $progressPercent%",
                             style = MaterialTheme.typography.labelSmall,
-                            color = textColor.copy(alpha = 0.7f)
+                            color = textColor.copy(alpha = 0.72f)
                         )
                     }
                 },
@@ -117,6 +157,44 @@ fun FlipBookReaderScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { onToggleBookmark(currentPageIndex) },
+                        modifier = Modifier.testTag("reader_bookmark_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (isCurrentBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            contentDescription = if (isCurrentBookmarked) "Hapus Penanda Halaman" else "Tandai Halaman",
+                            tint = if (isCurrentBookmarked) bookmarkAccent else textColor
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { showBookmarksDialog = true },
+                        modifier = Modifier.testTag("reader_bookmarks_list_button")
+                    ) {
+                        if (validBookmarks.isNotEmpty()) {
+                            BadgedBox(
+                                badge = {
+                                    Badge {
+                                        Text(validBookmarks.size.toString())
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Bookmarks,
+                                    contentDescription = "Daftar Penanda Halaman",
+                                    tint = textColor
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Bookmarks,
+                                contentDescription = "Daftar Penanda Halaman",
+                                tint = textColor
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = { readerFontSizeSp = (readerFontSizeSp - 2f).coerceAtLeast(13f) },
                         modifier = Modifier.testTag("reader_font_decrease")
@@ -161,19 +239,36 @@ fun FlipBookReaderScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
                 ) {
-                    LinearProgressIndicator(
-                        progress = { (currentPageIndex + 1).toFloat() / totalPages.toFloat() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(CircleShape),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = textColor.copy(alpha = 0.15f)
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
+                    if (totalPages > 1) {
+                        Slider(
+                            value = currentPageIndex.toFloat(),
+                            onValueChange = { raw ->
+                                currentPageIndex = raw.roundToInt().coerceIn(0, totalPages - 1)
+                            },
+                            valueRange = 0f..(totalPages - 1).toFloat(),
+                            colors = SliderDefaults.colors(
+                                thumbColor = bookmarkAccent,
+                                activeTrackColor = bookmarkAccent,
+                                inactiveTrackColor = textColor.copy(alpha = 0.16f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("reader_page_slider")
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { 1f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                                .height(4.dp)
+                                .clip(CircleShape),
+                            color = bookmarkAccent,
+                            trackColor = textColor.copy(alpha = 0.15f)
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -190,11 +285,22 @@ fun FlipBookReaderScreen(
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Halaman Sebelumnya")
                         }
 
-                        Text(
-                            text = "Halaman ${currentPageIndex + 1} / $totalPages",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = textColor
-                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "Halaman ${currentPageIndex + 1} / $totalPages",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = textColor
+                            )
+                            Text(
+                                text = if (validBookmarks.isNotEmpty()) {
+                                    "$progressPercent% • ${validBookmarks.size} penanda tersimpan"
+                                } else {
+                                    "$progressPercent% selesai dibaca"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = textColor.copy(alpha = 0.65f)
+                            )
+                        }
 
                         FilledTonalIconButton(
                             onClick = {
@@ -231,6 +337,7 @@ fun FlipBookReaderScreen(
                 modifier = Modifier.fillMaxSize()
             ) { pageIdx ->
                 val pageText = pages.getOrElse(pageIdx) { "" }
+                val pageBookmarked = pageIdx in bookmarkedPages
 
                 Card(
                     modifier = Modifier
@@ -245,9 +352,42 @@ fun FlipBookReaderScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 24.dp, vertical = 26.dp)
+                            .padding(horizontal = 24.dp, vertical = 22.dp)
                             .verticalScroll(rememberScrollState())
                     ) {
+                        if (pageBookmarked) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = bookmarkAccent.copy(alpha = 0.14f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Bookmark,
+                                            contentDescription = "Halaman Ditandai",
+                                            tint = bookmarkAccent,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Ditandai",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = bookmarkAccent
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         Text(
                             text = pageText,
                             fontSize = readerFontSizeSp.sp,
@@ -287,4 +427,116 @@ fun FlipBookReaderScreen(
             )
         }
     }
+
+    if (showBookmarksDialog) {
+        ReaderBookmarksDialog(
+            bookmarkedPages = validBookmarks,
+            pages = pages,
+            currentPageIndex = currentPageIndex,
+            onJumpToPage = { pageIdx ->
+                currentPageIndex = pageIdx.coerceIn(0, totalPages - 1)
+                showBookmarksDialog = false
+            },
+            onRemoveBookmark = { pageIdx ->
+                onToggleBookmark(pageIdx)
+            },
+            onDismiss = { showBookmarksDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun ReaderBookmarksDialog(
+    bookmarkedPages: List<Int>,
+    pages: List<String>,
+    currentPageIndex: Int,
+    onJumpToPage: (Int) -> Unit,
+    onRemoveBookmark: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Bookmarks, contentDescription = null) },
+        title = { Text("Penanda Halaman (${bookmarkedPages.size})") },
+        text = {
+            if (bookmarkedPages.isEmpty()) {
+                Text(
+                    text = "Belum ada halaman yang ditandai. Ketuk ikon pita di bilah atas saat membaca untuk menyimpan halaman penting.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(bookmarkedPages, key = { it }) { pageIdx ->
+                        val preview = pages.getOrElse(pageIdx) { "" }
+                            .replace("\n", " ")
+                            .trim()
+                            .ifBlank { "(Halaman kosong)" }
+                        val isCurrent = pageIdx == currentPageIndex
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isCurrent) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onJumpToPage(pageIdx) }
+                                .testTag("reader_bookmark_item_${pageIdx + 1}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isCurrent) {
+                                            "Halaman ${pageIdx + 1} (Sedang dibaca)"
+                                        } else {
+                                            "Halaman ${pageIdx + 1}"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = preview,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = LoraFontFamily),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { onRemoveBookmark(pageIdx) },
+                                    modifier = Modifier.testTag("reader_bookmark_remove_${pageIdx + 1}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Hapus Penanda Halaman ${pageIdx + 1}",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Tutup")
+            }
+        }
+    )
 }

@@ -23,7 +23,10 @@ data class Note(
     val folder: String = "",
     val tags: String = "",
     val isTrashed: Boolean = false,
-    val trashedAt: Long? = null
+    val trashedAt: Long? = null,
+    val wordGoal: Int = 0,
+    val lastReadPage: Int = 0,
+    val bookmarkedPages: String = ""
 ) {
     val languageEnum: FileLanguage
         get() {
@@ -40,6 +43,12 @@ data class Note(
             .map { it.trim().removePrefix("#") }
             .filter { it.isNotEmpty() }
             .distinct()
+
+    val bookmarkedPageSet: Set<Int>
+        get() = bookmarkedPages.split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it >= 0 }
+            .toSet()
 
     val daysLeftInTrash: Int
         get() {

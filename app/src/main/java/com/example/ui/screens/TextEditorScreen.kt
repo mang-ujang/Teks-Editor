@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindReplace
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Fullscreen
@@ -46,7 +49,9 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Preview
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Save
@@ -105,12 +110,18 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.AppThemeMode
 import com.example.data.FileLanguage
 import com.example.data.Note
+import com.example.ui.components.ChapterOutlineSheet
+import com.example.ui.components.ExportDocumentDialog
 import com.example.ui.components.FindReplaceBar
 import com.example.ui.components.NoteOrganizeDialog
 import com.example.ui.components.NoteStatsDialog
 import com.example.ui.components.SetNotePasswordDialog
+import com.example.ui.components.WordGoalDialog
+import com.example.ui.components.WordGoalProgressBar
+import com.example.ui.components.WritingFormatToolbar
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LoraFontFamily
+import com.example.ui.util.DocumentExporter
 import com.example.ui.util.SyntaxHighlightTransformation
 import com.example.ui.viewmodel.NoteViewModel
 import com.example.ui.viewmodel.SaveStatus
@@ -156,12 +167,54 @@ fun TextEditorScreen(
     val isFullScreen by viewModel.isFullScreen.collectAsState()
     val isReaderMode by viewModel.isReaderMode.collectAsState()
     val isStatsDialogOpen by viewModel.isStatsDialogOpen.collectAsState()
+    val editorWordGoal by viewModel.editorWordGoal.collectAsState()
+    val readerCurrentPage by viewModel.readerCurrentPage.collectAsState()
+    val readerBookmarkedPages by viewModel.readerBookmarkedPages.collectAsState()
+    val outlineJumpOffset by viewModel.outlineJumpOffset.collectAsState()
 
     var showMenu by remember { mutableStateOf(false) }
     var showLanguageMenu by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var showEditorPasswordDialog by remember { mutableStateOf(false) }
     var showEditorOrganizeDialog by remember { mutableStateOf(false) }
+    var showOutlineSheet by remember { mutableStateOf(false) }
+    var showWordGoalDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+
+    val chapterOutline = remember(editorContent.text) {
+        DocumentExporter.parseChapterOutline(editorContent.text)
+    }
+    val currentWordCount = remember(editorContent.text) {
+        editorContent.text.trim().takeIf { it.isNotEmpty() }?.split(Regex("\\s+"))?.size ?: 0
+    }
+
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportCurrentNoteAsPdf(context, uri) { success ->
+                Toast.makeText(
+                    context,
+                    if (success) "Berhasil mengekspor PDF" else "Gagal mengekspor PDF",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    val exportMarkdownLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportCurrentNoteAsMarkdown(context, uri) { success ->
+                Toast.makeText(
+                    context,
+                    if (success) "Berhasil mengekspor Markdown (.md)" else "Gagal mengekspor Markdown",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     val isDark = when (themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -204,7 +257,11 @@ fun TextEditorScreen(
         FlipBookReaderScreen(
             title = editorTitle,
             pages = pages,
+            initialPage = readerCurrentPage,
+            bookmarkedPages = readerBookmarkedPages,
             isDarkTheme = isDark,
+            onPageChanged = { pageIdx -> viewModel.onReaderPageChanged(pageIdx) },
+            onToggleBookmark = { pageIdx -> viewModel.toggleBookmarkPage(pageIdx) },
             onClose = { viewModel.isReaderMode.value = false }
         )
         return
@@ -449,6 +506,39 @@ fun TextEditorScreen(
                                 onDismissRequest = { showMenu = false }
                             ) {
                                 DropdownMenuItem(
+                                    text = { Text("Daftar Isi / Outline (${chapterOutline.size})") },
+                                    leadingIcon = { Icon(Icons.Default.MenuBook, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showOutlineSheet = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (editorWordGoal > 0) {
+                                                "Target Kata ($currentWordCount/$editorWordGoal)"
+                                            } else {
+                                                "Target Jumlah Kata"
+                                            }
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Default.Flag, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showWordGoalDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Ekspor ke PDF / Markdown") },
+                                    leadingIcon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showExportDialog = true
+                                    }
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
                                     text = { Text("Atur Folder & Tag") },
                                     leadingIcon = { Icon(Icons.Default.Label, contentDescription = null) },
                                     onClick = {
@@ -673,15 +763,128 @@ fun TextEditorScreen(
                             )
                         }
                     }
+
+                    // Quick Chapter Outline chip
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .clickable { showOutlineSheet = true }
+                            .testTag("editor_outline_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MenuBook,
+                                contentDescription = "Buka Daftar Isi",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = if (chapterOutline.isNotEmpty()) {
+                                    "Daftar Isi (${chapterOutline.size})"
+                                } else {
+                                    "Daftar Isi"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    // Quick Word Goal chip
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (editorWordGoal > 0) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                        },
+                        modifier = Modifier
+                            .clickable { showWordGoalDialog = true }
+                            .testTag("editor_word_goal_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Flag,
+                                contentDescription = "Atur Target Kata",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = if (editorWordGoal > 0) {
+                                    "$currentWordCount/$editorWordGoal kata"
+                                } else {
+                                    "Target Kata"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    // Quick Export PDF / Markdown chip
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .clickable { showExportDialog = true }
+                            .testTag("editor_export_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PictureAsPdf,
+                                contentDescription = "Ekspor Catatan",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Ekspor",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+
+                // Per-Note Word Count Goal Progress Bar
+                if (editorWordGoal > 0) {
+                    WordGoalProgressBar(
+                        currentWords = currentWordCount,
+                        wordGoal = editorWordGoal,
+                        onClick = { showWordGoalDialog = true }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+                }
             }
 
-            // Quick Coding Symbol Toolbar (shown when editing source code, config, or Markdown)
-            if (editorLanguage != FileLanguage.TEXT && !isMarkdownPreview && !isFullScreen) {
-                CodeQuickSymbolBar(
-                    onInsertSymbol = { symbol -> viewModel.insertCodeSnippet(symbol) }
-                )
+            // Quick Formatting Toolbar (prose & Markdown) or Coding Symbol Bar (code languages)
+            if (!isMarkdownPreview && !isFullScreen) {
+                if (editorLanguage == FileLanguage.TEXT || editorLanguage == FileLanguage.MARKDOWN) {
+                    WritingFormatToolbar(
+                        onLinePrefix = { prefix -> viewModel.applyLinePrefix(prefix) },
+                        onInlineFormat = { prefix, suffix, placeholder ->
+                            viewModel.applyInlineFormatting(prefix, suffix, placeholder)
+                        },
+                        onInsertSnippet = { snippet -> viewModel.insertCodeSnippet(snippet) }
+                    )
+                } else {
+                    CodeQuickSymbolBar(
+                        onInsertSymbol = { symbol -> viewModel.insertCodeSnippet(symbol) }
+                    )
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
             }
 
@@ -728,6 +931,31 @@ fun TextEditorScreen(
                             120f
                         }
                         val targetScrollY = (matchTopY - desiredOffsetFromTop)
+                            .toInt()
+                            .coerceIn(0, scrollState.maxValue)
+                        scrollState.animateScrollTo(targetScrollY)
+                    }
+
+                    // Smoothly scroll to the selected chapter from Daftar Isi / Outline
+                    LaunchedEffect(
+                        outlineJumpOffset,
+                        textLayoutResult != null,
+                        editorViewportHeightPx
+                    ) {
+                        val jump = outlineJumpOffset ?: return@LaunchedEffect
+                        val layout = textLayoutResult ?: return@LaunchedEffect
+                        val textLength = layout.layoutInput.text.length
+                        if (textLength == 0) return@LaunchedEffect
+
+                        val safeOffset = jump.first.coerceIn(0, textLength - 1)
+                        val chapterBox = layout.getBoundingBox(safeOffset)
+                        val chapterTopY = topPaddingPx + chapterBox.top
+                        val desiredTopMargin = if (editorViewportHeightPx > 0) {
+                            editorViewportHeightPx * 0.14f
+                        } else {
+                            64f
+                        }
+                        val targetScrollY = (chapterTopY - desiredTopMargin)
                             .toInt()
                             .coerceIn(0, scrollState.maxValue)
                         scrollState.animateScrollTo(targetScrollY)
@@ -815,7 +1043,7 @@ fun TextEditorScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Brs $currentLineNumber, Kol $currentColumnNumber • ${logicalLines.size} baris • ${editorContent.text.length} kar",
+                            text = "Brs $currentLineNumber, Kol $currentColumnNumber • $currentWordCount kata • ${logicalLines.size} baris",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -917,6 +1145,63 @@ fun TextEditorScreen(
                 onDismiss = { showEditorOrganizeDialog = false }
             )
         }
+    }
+
+    // Chapter Outline Bottom Sheet
+    if (showOutlineSheet) {
+        ChapterOutlineSheet(
+            items = chapterOutline,
+            onSelectChapter = { item ->
+                viewModel.jumpToOutlineOffset(item.charOffset)
+            },
+            onInsertNewChapter = {
+                val nextNum = chapterOutline.count { it.level == 1 } + 1
+                val prefix = if (editorContent.text.isEmpty() || editorContent.text.endsWith("\n\n")) {
+                    "# Bab $nextNum: "
+                } else if (editorContent.text.endsWith("\n")) {
+                    "\n# Bab $nextNum: "
+                } else {
+                    "\n\n# Bab $nextNum: "
+                }
+                viewModel.insertCodeSnippet(prefix)
+            },
+            onDismiss = { showOutlineSheet = false }
+        )
+    }
+
+    // Word Goal Picker Dialog
+    if (showWordGoalDialog) {
+        WordGoalDialog(
+            currentWords = currentWordCount,
+            currentGoal = editorWordGoal,
+            onSaveGoal = { newGoal ->
+                viewModel.setCurrentNoteWordGoal(newGoal)
+                showWordGoalDialog = false
+                Toast.makeText(
+                    context,
+                    if (newGoal > 0) "Target $newGoal kata disimpan" else "Target kata dihapus",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onDismiss = { showWordGoalDialog = false }
+        )
+    }
+
+    // Single-Note Export Dialog (PDF / Markdown)
+    if (showExportDialog) {
+        ExportDocumentDialog(
+            noteTitle = editorTitle,
+            wordCount = currentWordCount,
+            onExportPdf = {
+                val fileName = DocumentExporter.buildSafeFileName(editorTitle, "pdf")
+                exportPdfLauncher.launch(fileName)
+            },
+            onExportMarkdown = {
+                val fileName = DocumentExporter.buildSafeFileName(editorTitle, "md")
+                exportMarkdownLauncher.launch(fileName)
+            },
+            onDismiss = { showExportDialog = false }
+        )
     }
 }
 
