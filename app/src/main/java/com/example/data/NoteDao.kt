@@ -105,4 +105,32 @@ interface NoteDao {
 
     @Query("UPDATE notes SET bookmarkedPages = :bookmarkedPages WHERE id = :id")
     suspend fun updateBookmarkedPages(id: Long, bookmarkedPages: String)
+
+    // Note revision history (snapshots)
+    @Query("SELECT * FROM note_revisions WHERE noteId = :noteId ORDER BY createdAt DESC")
+    fun getRevisionsForNoteFlow(noteId: Long): Flow<List<NoteRevision>>
+
+    @Query("SELECT * FROM note_revisions WHERE noteId = :noteId ORDER BY createdAt DESC LIMIT 1")
+    suspend fun getLatestRevisionForNote(noteId: Long): NoteRevision?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRevision(revision: NoteRevision): Long
+
+    @Query("DELETE FROM note_revisions WHERE id = :revisionId")
+    suspend fun deleteRevisionById(revisionId: Long)
+
+    @Query("DELETE FROM note_revisions WHERE noteId = :noteId")
+    suspend fun deleteRevisionsForNote(noteId: Long)
+
+    @Query("DELETE FROM note_revisions WHERE noteId IN (:noteIds)")
+    suspend fun deleteRevisionsForNotes(noteIds: List<Long>)
+
+    @Query("DELETE FROM note_revisions WHERE noteId NOT IN (SELECT id FROM notes)")
+    suspend fun deleteOrphanedRevisions()
+
+    @Query(
+        "DELETE FROM note_revisions WHERE noteId = :noteId AND id NOT IN " +
+            "(SELECT id FROM note_revisions WHERE noteId = :noteId ORDER BY createdAt DESC LIMIT :keepCount)"
+    )
+    suspend fun trimOldRevisions(noteId: Long, keepCount: Int = 30)
 }

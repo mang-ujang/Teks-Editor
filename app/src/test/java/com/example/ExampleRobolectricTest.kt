@@ -8,6 +8,7 @@ import com.example.data.AppDatabase
 import com.example.data.FileLanguage
 import com.example.data.Note
 import com.example.data.NoteRepository
+import com.example.data.ReaderTheme
 import com.example.ui.util.DocumentExporter
 import com.example.ui.util.SyntaxHighlighter
 import com.example.ui.viewmodel.NoteListTab
@@ -260,6 +261,76 @@ class ExampleRobolectricTest {
             assertEquals(setOf(1, 3, 5), saved.bookmarkedPageSet)
 
             repo.deleteNoteById(noteId)
+        }
+    }
+
+    @Test
+    fun `verify note revision snapshots and reader appearance persistence`() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = AppDatabase.getDatabase(context)
+            val repo = NoteRepository(context, db.noteDao())
+
+            val noteId = repo.saveNote(
+                Note(
+                    title = "Draf Cerita",
+                    content = "Versi pertama draf panjang untuk pengujian riwayat versi."
+                )
+            )
+
+            // First auto snapshot saves cleanly
+            val savedFirst = repo.saveNoteRevision(
+                noteId = noteId,
+                title = "Draf Cerita",
+                content = "Versi pertama draf panjang untuk pengujian riwayat versi.",
+                label = "Otomatis",
+                force = false
+            )
+            assertTrue(savedFirst)
+
+            // Identical auto snapshot is deduplicated
+            val savedDuplicate = repo.saveNoteRevision(
+                noteId = noteId,
+                title = "Draf Cerita",
+                content = "Versi pertama draf panjang untuk pengujian riwayat versi.",
+                label = "Otomatis",
+                force = false
+            )
+            assertFalse(savedDuplicate)
+
+            // Manual snapshot with custom label saves immediately
+            val savedManual = repo.saveNoteRevision(
+                noteId = noteId,
+                title = "Draf Cerita",
+                content = "Versi kedua setelah revisi dialog utama.",
+                label = "Revisi Bab 1",
+                force = true
+            )
+            assertTrue(savedManual)
+
+            val revisions = repo.getRevisionsForNote(noteId).first()
+            assertEquals(2, revisions.size)
+            assertEquals("Revisi Bab 1", revisions[0].label)
+
+            // Deleting the note permanently cleans up its revisions
+            repo.deleteNoteById(noteId)
+            val afterDelete = repo.getRevisionsForNote(noteId).first()
+            assertTrue(afterDelete.isEmpty())
+
+            // Verify custom reader theme, font size, line spacing, and margins persist
+            repo.setReaderTheme(ReaderTheme.SEPIA)
+            repo.setReaderFontSizeSp(21f)
+            repo.setReaderLineSpacing(2.0f)
+            repo.setReaderMarginDp(36)
+
+            assertEquals(ReaderTheme.SEPIA, repo.readerTheme.value)
+            assertEquals(21f, repo.readerFontSizeSp.value, 0.01f)
+            assertEquals(2.0f, repo.readerLineSpacing.value, 0.01f)
+            assertEquals(36, repo.readerMarginDp.value)
+
+            repo.resetReaderAppearance()
+            assertEquals(ReaderTheme.CREAM, repo.readerTheme.value)
+            assertEquals(24, repo.readerMarginDp.value)
         }
     }
 }

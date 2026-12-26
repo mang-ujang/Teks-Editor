@@ -28,12 +28,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FirstPage
+import androidx.compose.material.icons.filled.LastPage
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -56,7 +58,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,11 +71,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.ReaderTheme
+import com.example.ui.components.ReaderAppearanceSheet
 import com.example.ui.theme.LoraFontFamily
-import com.example.ui.theme.ReaderDarkBackground
-import com.example.ui.theme.ReaderDarkText
-import com.example.ui.theme.ReaderWarmBackground
-import com.example.ui.theme.ReaderWarmText
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,16 +83,23 @@ fun FlipBookReaderScreen(
     pages: List<String>,
     initialPage: Int = 0,
     bookmarkedPages: Set<Int> = emptySet(),
-    isDarkTheme: Boolean = false,
+    readerTheme: ReaderTheme = ReaderTheme.CREAM,
+    fontSizeSp: Float = 18f,
+    lineSpacingMultiplier: Float = 1.72f,
+    horizontalMarginDp: Int = 24,
+    onReaderThemeChange: (ReaderTheme) -> Unit = {},
+    onFontSizeChange: (Float) -> Unit = {},
+    onLineSpacingChange: (Float) -> Unit = {},
+    onMarginChange: (Int) -> Unit = {},
+    onResetAppearance: () -> Unit = {},
     onPageChanged: (Int) -> Unit = {},
     onToggleBookmark: (Int) -> Unit = {},
     onClose: () -> Unit
 ) {
     val totalPages = pages.size.coerceAtLeast(1)
     var currentPageIndex by remember { mutableIntStateOf(initialPage.coerceIn(0, totalPages - 1)) }
-    var readerFontSizeSp by remember { mutableFloatStateOf(18f) }
-    var isWarmPaperMode by remember { mutableStateOf(!isDarkTheme) }
     var showBookmarksDialog by remember { mutableStateOf(false) }
+    var showAppearanceSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(totalPages) {
         if (currentPageIndex >= totalPages) {
@@ -113,19 +119,11 @@ fun FlipBookReaderScreen(
         .roundToInt()
         .coerceIn(1, 100)
 
-    val bgColor = when {
-        isWarmPaperMode -> ReaderWarmBackground
-        isDarkTheme -> ReaderDarkBackground
-        else -> MaterialTheme.colorScheme.background
-    }
-
-    val textColor = when {
-        isWarmPaperMode -> ReaderWarmText
-        isDarkTheme -> ReaderDarkText
-        else -> MaterialTheme.colorScheme.onBackground
-    }
-
-    val bookmarkAccent = if (isWarmPaperMode) Color(0xFFB45309) else MaterialTheme.colorScheme.primary
+    val bgColor = Color(readerTheme.backgroundArgb)
+    val cardColor = Color(readerTheme.cardArgb)
+    val textColor = Color(readerTheme.textArgb)
+    val accentColor = Color(readerTheme.accentArgb)
+    val verticalPaddingDp = (horizontalMarginDp * 0.85f).roundToInt().coerceIn(14, 34)
 
     Scaffold(
         topBar = {
@@ -164,7 +162,7 @@ fun FlipBookReaderScreen(
                         Icon(
                             imageVector = if (isCurrentBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                             contentDescription = if (isCurrentBookmarked) "Hapus Penanda Halaman" else "Tandai Halaman",
-                            tint = if (isCurrentBookmarked) bookmarkAccent else textColor
+                            tint = if (isCurrentBookmarked) accentColor else textColor
                         )
                     }
 
@@ -196,27 +194,13 @@ fun FlipBookReaderScreen(
                     }
 
                     IconButton(
-                        onClick = { readerFontSizeSp = (readerFontSizeSp - 2f).coerceAtLeast(13f) },
-                        modifier = Modifier.testTag("reader_font_decrease")
-                    ) {
-                        Text("A-", fontWeight = FontWeight.Bold, color = textColor)
-                    }
-
-                    IconButton(
-                        onClick = { readerFontSizeSp = (readerFontSizeSp + 2f).coerceAtMost(28f) },
-                        modifier = Modifier.testTag("reader_font_increase")
-                    ) {
-                        Text("A+", fontWeight = FontWeight.Bold, color = textColor)
-                    }
-
-                    IconButton(
-                        onClick = { isWarmPaperMode = !isWarmPaperMode },
-                        modifier = Modifier.testTag("reader_tone_toggle")
+                        onClick = { showAppearanceSheet = true },
+                        modifier = Modifier.testTag("reader_appearance_button")
                     ) {
                         Icon(
-                            Icons.Default.AutoStories,
-                            contentDescription = "Ganti Warna Kertas",
-                            tint = if (isWarmPaperMode) Color(0xFFD97706) else textColor
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Atur Tema, Margin dan Spasi Baca",
+                            tint = textColor
                         )
                     }
                 },
@@ -239,7 +223,7 @@ fun FlipBookReaderScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
                 ) {
                     if (totalPages > 1) {
                         Slider(
@@ -249,12 +233,13 @@ fun FlipBookReaderScreen(
                             },
                             valueRange = 0f..(totalPages - 1).toFloat(),
                             colors = SliderDefaults.colors(
-                                thumbColor = bookmarkAccent,
-                                activeTrackColor = bookmarkAccent,
+                                thumbColor = accentColor,
+                                activeTrackColor = accentColor,
                                 inactiveTrackColor = textColor.copy(alpha = 0.16f)
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(horizontal = 10.dp)
                                 .testTag("reader_page_slider")
                         )
                     } else {
@@ -262,10 +247,10 @@ fun FlipBookReaderScreen(
                             progress = { 1f },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 8.dp)
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
                                 .height(4.dp)
                                 .clip(CircleShape),
-                            color = bookmarkAccent,
+                            color = accentColor,
                             trackColor = textColor.copy(alpha = 0.15f)
                         )
                     }
@@ -275,41 +260,78 @@ fun FlipBookReaderScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FilledTonalIconButton(
-                            onClick = {
-                                if (currentPageIndex > 0) currentPageIndex--
-                            },
-                            enabled = currentPageIndex > 0,
-                            modifier = Modifier.testTag("reader_prev_page_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Halaman Sebelumnya")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { currentPageIndex = 0 },
+                                enabled = currentPageIndex > 0,
+                                modifier = Modifier.testTag("reader_first_page_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FirstPage,
+                                    contentDescription = "Ke Halaman Pertama",
+                                    tint = if (currentPageIndex > 0) textColor else textColor.copy(alpha = 0.35f)
+                                )
+                            }
+
+                            FilledTonalIconButton(
+                                onClick = {
+                                    if (currentPageIndex > 0) currentPageIndex--
+                                },
+                                enabled = currentPageIndex > 0,
+                                modifier = Modifier.testTag("reader_prev_page_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Halaman Sebelumnya")
+                            }
                         }
 
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             Text(
-                                text = "Halaman ${currentPageIndex + 1} / $totalPages",
+                                text = "Hal ${currentPageIndex + 1} / $totalPages",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = textColor
+                                color = textColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (validBookmarks.isNotEmpty()) {
-                                    "$progressPercent% • ${validBookmarks.size} penanda tersimpan"
+                                    "$progressPercent% • ${validBookmarks.size} penanda"
                                 } else {
-                                    "$progressPercent% selesai dibaca"
+                                    "$progressPercent% dibaca"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = textColor.copy(alpha = 0.65f)
+                                color = textColor.copy(alpha = 0.65f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
-                        FilledTonalIconButton(
-                            onClick = {
-                                if (currentPageIndex < totalPages - 1) currentPageIndex++
-                            },
-                            enabled = currentPageIndex < totalPages - 1,
-                            modifier = Modifier.testTag("reader_next_page_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Halaman Berikutnya")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    if (currentPageIndex < totalPages - 1) currentPageIndex++
+                                },
+                                enabled = currentPageIndex < totalPages - 1,
+                                modifier = Modifier.testTag("reader_next_page_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Halaman Berikutnya")
+                            }
+
+                            IconButton(
+                                onClick = { currentPageIndex = totalPages - 1 },
+                                enabled = currentPageIndex < totalPages - 1,
+                                modifier = Modifier.testTag("reader_last_page_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LastPage,
+                                    contentDescription = "Ke Halaman Terakhir",
+                                    tint = if (currentPageIndex < totalPages - 1) textColor else textColor.copy(alpha = 0.35f)
+                                )
+                            }
                         }
                     }
                 }
@@ -342,17 +364,18 @@ fun FlipBookReaderScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isWarmPaperMode) Color(0xFFF7F3E9) else MaterialTheme.colorScheme.surface
-                    ),
+                    colors = CardDefaults.cardColors(containerColor = cardColor),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 24.dp, vertical = 22.dp)
+                            .padding(
+                                horizontal = horizontalMarginDp.dp,
+                                vertical = verticalPaddingDp.dp
+                            )
                             .verticalScroll(rememberScrollState())
                     ) {
                         if (pageBookmarked) {
@@ -365,7 +388,7 @@ fun FlipBookReaderScreen(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = bookmarkAccent.copy(alpha = 0.14f)
+                                    color = accentColor.copy(alpha = 0.14f)
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -374,14 +397,14 @@ fun FlipBookReaderScreen(
                                         Icon(
                                             imageVector = Icons.Default.Bookmark,
                                             contentDescription = "Halaman Ditandai",
-                                            tint = bookmarkAccent,
+                                            tint = accentColor,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = "Ditandai",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = bookmarkAccent
+                                            color = accentColor
                                         )
                                     }
                                 }
@@ -390,8 +413,8 @@ fun FlipBookReaderScreen(
 
                         Text(
                             text = pageText,
-                            fontSize = readerFontSizeSp.sp,
-                            lineHeight = (readerFontSizeSp * 1.72f).sp,
+                            fontSize = fontSizeSp.sp,
+                            lineHeight = (fontSizeSp * lineSpacingMultiplier).sp,
                             fontFamily = LoraFontFamily,
                             color = textColor,
                             modifier = Modifier.fillMaxWidth()
@@ -426,6 +449,21 @@ fun FlipBookReaderScreen(
                     }
             )
         }
+    }
+
+    if (showAppearanceSheet) {
+        ReaderAppearanceSheet(
+            selectedTheme = readerTheme,
+            fontSizeSp = fontSizeSp,
+            lineSpacingMultiplier = lineSpacingMultiplier,
+            horizontalMarginDp = horizontalMarginDp,
+            onThemeSelect = onReaderThemeChange,
+            onFontSizeChange = onFontSizeChange,
+            onLineSpacingChange = onLineSpacingChange,
+            onMarginChange = onMarginChange,
+            onResetDefaults = onResetAppearance,
+            onDismiss = { showAppearanceSheet = false }
+        )
     }
 
     if (showBookmarksDialog) {

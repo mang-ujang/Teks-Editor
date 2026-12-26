@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Lock
@@ -116,6 +117,7 @@ import com.example.ui.components.FindReplaceBar
 import com.example.ui.components.NoteOrganizeDialog
 import com.example.ui.components.NoteStatsDialog
 import com.example.ui.components.SetNotePasswordDialog
+import com.example.ui.components.VersionHistorySheet
 import com.example.ui.components.WordGoalDialog
 import com.example.ui.components.WordGoalProgressBar
 import com.example.ui.components.WritingFormatToolbar
@@ -171,6 +173,11 @@ fun TextEditorScreen(
     val readerCurrentPage by viewModel.readerCurrentPage.collectAsState()
     val readerBookmarkedPages by viewModel.readerBookmarkedPages.collectAsState()
     val outlineJumpOffset by viewModel.outlineJumpOffset.collectAsState()
+    val currentNoteRevisions by viewModel.currentNoteRevisions.collectAsState()
+    val readerTheme by viewModel.readerTheme.collectAsState()
+    val readerFontSizeSp by viewModel.readerFontSizeSp.collectAsState()
+    val readerLineSpacing by viewModel.readerLineSpacing.collectAsState()
+    val readerMarginDp by viewModel.readerMarginDp.collectAsState()
 
     var showMenu by remember { mutableStateOf(false) }
     var showLanguageMenu by remember { mutableStateOf(false) }
@@ -180,6 +187,7 @@ fun TextEditorScreen(
     var showOutlineSheet by remember { mutableStateOf(false) }
     var showWordGoalDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var showVersionHistorySheet by remember { mutableStateOf(false) }
 
     val chapterOutline = remember(editorContent.text) {
         DocumentExporter.parseChapterOutline(editorContent.text)
@@ -259,7 +267,15 @@ fun TextEditorScreen(
             pages = pages,
             initialPage = readerCurrentPage,
             bookmarkedPages = readerBookmarkedPages,
-            isDarkTheme = isDark,
+            readerTheme = readerTheme,
+            fontSizeSp = readerFontSizeSp,
+            lineSpacingMultiplier = readerLineSpacing,
+            horizontalMarginDp = readerMarginDp,
+            onReaderThemeChange = { viewModel.setReaderTheme(it) },
+            onFontSizeChange = { viewModel.setReaderFontSizeSp(it) },
+            onLineSpacingChange = { viewModel.setReaderLineSpacing(it) },
+            onMarginChange = { viewModel.setReaderMarginDp(it) },
+            onResetAppearance = { viewModel.resetReaderAppearance() },
             onPageChanged = { pageIdx -> viewModel.onReaderPageChanged(pageIdx) },
             onToggleBookmark = { pageIdx -> viewModel.toggleBookmarkPage(pageIdx) },
             onClose = { viewModel.isReaderMode.value = false }
@@ -527,6 +543,14 @@ fun TextEditorScreen(
                                     onClick = {
                                         showMenu = false
                                         showWordGoalDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Riwayat Versi (${currentNoteRevisions.size})") },
+                                    leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showVersionHistorySheet = true
                                     }
                                 )
                                 DropdownMenuItem(
@@ -823,6 +847,37 @@ fun TextEditorScreen(
                                     "$currentWordCount/$editorWordGoal kata"
                                 } else {
                                     "Target Kata"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    // Quick Version History chip
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .clickable { showVersionHistorySheet = true }
+                            .testTag("editor_version_history_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = "Riwayat Versi",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = if (currentNoteRevisions.isNotEmpty()) {
+                                    "Riwayat (${currentNoteRevisions.size})"
+                                } else {
+                                    "Riwayat"
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface
@@ -1201,6 +1256,33 @@ fun TextEditorScreen(
                 exportMarkdownLauncher.launch(fileName)
             },
             onDismiss = { showExportDialog = false }
+        )
+    }
+
+    // Note Version History / Draft Snapshots Sheet
+    if (showVersionHistorySheet) {
+        VersionHistorySheet(
+            revisions = currentNoteRevisions,
+            currentTitle = editorTitle,
+            currentContent = editorContent.text,
+            onCreateSnapshot = { label ->
+                viewModel.createManualSnapshot(label) { saved ->
+                    Toast.makeText(
+                        context,
+                        if (saved) "Snapshot berhasil disimpan" else "Tidak ada perubahan baru",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onRestoreRevision = { revision ->
+                viewModel.restoreRevision(revision) {
+                    Toast.makeText(context, "Versi catatan berhasil dipulihkan", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDeleteRevision = { revId ->
+                viewModel.deleteRevision(revId)
+            },
+            onDismiss = { showVersionHistorySheet = false }
         )
     }
 }

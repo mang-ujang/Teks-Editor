@@ -31,6 +31,70 @@ enum class AppThemeMode {
     SYSTEM, LIGHT, DARK
 }
 
+enum class ReaderTheme(
+    val id: String,
+    val displayName: String,
+    val backgroundArgb: Long,
+    val cardArgb: Long,
+    val textArgb: Long,
+    val accentArgb: Long
+) {
+    CREAM(
+        id = "cream",
+        displayName = "Kertas Hangat",
+        backgroundArgb = 0xFFFCF9F2,
+        cardArgb = 0xFFF7F2E7,
+        textArgb = 0xFF2E2822,
+        accentArgb = 0xFFB45309
+    ),
+    PAPER_LIGHT(
+        id = "paper_light",
+        displayName = "Putih Bersih",
+        backgroundArgb = 0xFFF4F6F9,
+        cardArgb = 0xFFFFFFFF,
+        textArgb = 0xFF1E293B,
+        accentArgb = 0xFF2563EB
+    ),
+    SEPIA(
+        id = "sepia",
+        displayName = "Sepia Klasik",
+        backgroundArgb = 0xFFEFE4CE,
+        cardArgb = 0xFFF6EDD9,
+        textArgb = 0xFF3E2F1C,
+        accentArgb = 0xFF9A3412
+    ),
+    SAGE(
+        id = "sage",
+        displayName = "Hijau Lembut",
+        backgroundArgb = 0xFFE7EFE9,
+        cardArgb = 0xFFF2F7F3,
+        textArgb = 0xFF1D3124,
+        accentArgb = 0xFF15803D
+    ),
+    NIGHT(
+        id = "night",
+        displayName = "Malam Gelap",
+        backgroundArgb = 0xFF141821,
+        cardArgb = 0xFF1D2330,
+        textArgb = 0xFFE2E8F0,
+        accentArgb = 0xFF60A5FA
+    ),
+    AMOLED(
+        id = "amoled",
+        displayName = "Hitam AMOLED",
+        backgroundArgb = 0xFF000000,
+        cardArgb = 0xFF0D0F12,
+        textArgb = 0xFFD4D4D8,
+        accentArgb = 0xFFA78BFA
+    );
+
+    companion object {
+        fun fromId(id: String?): ReaderTheme {
+            return entries.firstOrNull { it.id == id } ?: CREAM
+        }
+    }
+}
+
 data class BackupArchiveInfo(
     val file: File,
     val name: String,
@@ -83,6 +147,26 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
 
     private val _customFolders = MutableStateFlow(loadCustomFolders())
     val customFolders = _customFolders.asStateFlow()
+
+    private val _readerTheme = MutableStateFlow(
+        ReaderTheme.fromId(prefs.getString("reader_theme", ReaderTheme.CREAM.id))
+    )
+    val readerTheme = _readerTheme.asStateFlow()
+
+    private val _readerFontSizeSp = MutableStateFlow(
+        prefs.getFloat("reader_font_size_sp", 18f).coerceIn(13f, 28f)
+    )
+    val readerFontSizeSp = _readerFontSizeSp.asStateFlow()
+
+    private val _readerLineSpacing = MutableStateFlow(
+        prefs.getFloat("reader_line_spacing", 1.72f).coerceIn(1.30f, 2.25f)
+    )
+    val readerLineSpacing = _readerLineSpacing.asStateFlow()
+
+    private val _readerMarginDp = MutableStateFlow(
+        prefs.getInt("reader_margin_dp", 24).coerceIn(12, 44)
+    )
+    val readerMarginDp = _readerMarginDp.asStateFlow()
 
     private fun loadCustomFolders(): List<String> {
         val saved = prefs.getStringSet("custom_folders", null)
@@ -187,15 +271,18 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
 
     suspend fun deleteNote(note: Note) = withContext(Dispatchers.IO) {
         noteDao.delete(note)
+        noteDao.deleteRevisionsForNote(note.id)
     }
 
     suspend fun deleteNoteById(id: Long) = withContext(Dispatchers.IO) {
         noteDao.deleteById(id)
+        noteDao.deleteRevisionsForNote(id)
     }
 
     suspend fun deleteNotesPermanently(ids: List<Long>) = withContext(Dispatchers.IO) {
         if (ids.isEmpty()) return@withContext
         noteDao.deleteByIds(ids)
+        noteDao.deleteRevisionsForNotes(ids)
     }
 
     suspend fun moveNotesToTrash(ids: List<Long>) = withContext(Dispatchers.IO) {
@@ -210,11 +297,13 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
 
     suspend fun emptyTrash() = withContext(Dispatchers.IO) {
         noteDao.emptyTrash()
+        noteDao.deleteOrphanedRevisions()
     }
 
     suspend fun purgeExpiredTrash(retentionDays: Long = 30L) = withContext(Dispatchers.IO) {
         val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(retentionDays)
         noteDao.purgeExpiredTrash(cutoff)
+        noteDao.deleteOrphanedRevisions()
     }
 
     suspend fun moveNotesToFolder(ids: List<Long>, folder: String) = withContext(Dispatchers.IO) {
@@ -280,6 +369,54 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
         noteDao.updateBookmarkedPages(id, serialized)
     }
 
+    // ------------------- VERSION HISTORY / SNAPSHOTS -------------------
+
+    fun getRevisionsForNote(noteId: Long): Flow<List<NoteRevision>> =
+        noteDao.getRevisionsForNoteFlow(noteId)
+
+    suspend fun saveNoteRevision(
+        noteId: Long,
+        title: String,
+        content: String,
+        label: String = "Otomatis",
+        force: Boolean = false
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (noteId <= 0L) return@withContext false
+        val safeTitle = title.ifBlank { "Tanpa Judul" }
+        val latest = noteDao.getLatestRevisionForNote(noteId)
+        val now = System.currentTimeMillis()
+
+        if (!force && latest != null) {
+            if (latest.title == safeTitle && latest.content == content) {
+                return@withContext false
+            }
+            val elapsedMs = now - latest.createdAt
+            val charDelta = kotlin.math.abs(content.length - latest.content.length)
+            // Avoid spamming snapshots on tiny keystrokes within 2 minutes
+            if (elapsedMs < 120_000L && charDelta < 80) {
+                return@withContext false
+            }
+        } else if (force && latest != null && latest.title == safeTitle && latest.content == content && label == "Sebelum Pemulihan") {
+            return@withContext false
+        }
+
+        noteDao.insertRevision(
+            NoteRevision(
+                noteId = noteId,
+                title = safeTitle,
+                content = content,
+                label = label.ifBlank { "Snapshot Manual" },
+                createdAt = now
+            )
+        )
+        noteDao.trimOldRevisions(noteId, keepCount = 30)
+        true
+    }
+
+    suspend fun deleteRevision(revisionId: Long) = withContext(Dispatchers.IO) {
+        noteDao.deleteRevisionById(revisionId)
+    }
+
     fun setThemeMode(mode: AppThemeMode) {
         prefs.edit().putInt("theme_mode", mode.ordinal).apply()
         _themeMode.value = mode
@@ -310,6 +447,36 @@ class NoteRepository(private val context: Context, private val noteDao: NoteDao)
             prefs.edit().putString("hidden_notes_pin", pin).apply()
             _hiddenNotesPin.value = pin
         }
+    }
+
+    fun setReaderTheme(theme: ReaderTheme) {
+        prefs.edit().putString("reader_theme", theme.id).apply()
+        _readerTheme.value = theme
+    }
+
+    fun setReaderFontSizeSp(sizeSp: Float) {
+        val clamped = sizeSp.coerceIn(13f, 28f)
+        prefs.edit().putFloat("reader_font_size_sp", clamped).apply()
+        _readerFontSizeSp.value = clamped
+    }
+
+    fun setReaderLineSpacing(multiplier: Float) {
+        val clamped = multiplier.coerceIn(1.30f, 2.25f)
+        prefs.edit().putFloat("reader_line_spacing", clamped).apply()
+        _readerLineSpacing.value = clamped
+    }
+
+    fun setReaderMarginDp(marginDp: Int) {
+        val clamped = marginDp.coerceIn(12, 44)
+        prefs.edit().putInt("reader_margin_dp", clamped).apply()
+        _readerMarginDp.value = clamped
+    }
+
+    fun resetReaderAppearance() {
+        setReaderTheme(ReaderTheme.CREAM)
+        setReaderFontSizeSp(18f)
+        setReaderLineSpacing(1.72f)
+        setReaderMarginDp(24)
     }
 
     suspend fun exportNoteToFile(note: Note): File = withContext(Dispatchers.IO) {

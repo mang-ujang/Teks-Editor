@@ -12,7 +12,10 @@ import com.example.data.BackupArchiveInfo
 import com.example.data.FileLanguage
 import com.example.data.Note
 import com.example.data.NoteRepository
+import com.example.data.NoteRevision
+import com.example.data.ReaderTheme
 import com.example.ui.util.DocumentExporter
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +23,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -67,6 +72,10 @@ class NoteViewModel(
     val showLineNumbers: StateFlow<Boolean> = repository.showLineNumbers
     val syntaxHighlightEnabled: StateFlow<Boolean> = repository.syntaxHighlightEnabled
     val hiddenNotesPin: StateFlow<String> = repository.hiddenNotesPin
+    val readerTheme: StateFlow<ReaderTheme> = repository.readerTheme
+    val readerFontSizeSp: StateFlow<Float> = repository.readerFontSizeSp
+    val readerLineSpacing: StateFlow<Float> = repository.readerLineSpacing
+    val readerMarginDp: StateFlow<Int> = repository.readerMarginDp
 
     // List screen states
     private val _searchQuery = MutableStateFlow("")
@@ -303,6 +312,13 @@ class NoteViewModel(
     // Active editor states
     private val _currentNoteId = MutableStateFlow<Long?>(null)
     val currentNoteId = _currentNoteId.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val currentNoteRevisions: StateFlow<List<NoteRevision>> = _currentNoteId
+        .flatMapLatest { noteId ->
+            if (noteId == null) flowOf(emptyList()) else repository.getRevisionsForNote(noteId)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _editorTitle = MutableStateFlow("")
     val editorTitle = _editorTitle.asStateFlow()
@@ -785,6 +801,17 @@ class NoteViewModel(
             isFullScreen.value = false
             isReaderMode.value = false
             readerCurrentPage.value = note.lastReadPage.coerceAtLeast(0)
+
+            // Ensure existing notes with content have at least one baseline snapshot
+            if (note.content.isNotBlank()) {
+                repository.saveNoteRevision(
+                    noteId = note.id,
+                    title = note.title,
+                    content = note.content,
+                    label = "Otomatis",
+                    force = false
+                )
+            }
         }
     }
 
@@ -1003,11 +1030,79 @@ class NoteViewModel(
                 bookmarkedPages = _readerBookmarkedPages.value.sorted().joinToString(",")
             )
             repository.saveNote(updated)
+            if (updated.content.isNotBlank()) {
+                repository.saveNoteRevision(
+                    noteId = noteId,
+                    title = updated.title,
+                    content = updated.content,
+                    label = "Otomatis",
+                    force = false
+                )
+            }
             _saveStatus.value = SaveStatus.SAVED
             _lastAutoSaveTimeText.value = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(now))
             onSaved?.invoke()
         }
     }
+
+    fun createManualSnapshot(customLabel: String = "", onSaved: (Boolean) -> Unit = {}) {
+        val noteId = _currentNoteId.value ?: return
+        viewModelScope.launch {
+            val saved = repository.saveNoteRevision(
+                noteId = noteId,
+                title = _editorTitle.value,
+                content = _editorContent.value.text,
+                label = customLabel.trim().ifBlank { "Snapshot Manual" },
+                force = true
+            )
+            onSaved(saved)
+        }
+    }
+
+    fun restoreRevision(revision: NoteRevision, onRestored: () -> Unit = {}) {
+        val noteId = _currentNoteId.value ?: return
+        viewModelScope.launch {
+            // Preserve current draft safely before restoring an older snapshot
+            val currentText = _editorContent.value.text
+            val currentTitle = _editorTitle.value
+            if (currentText != revision.content || currentTitle != revision.title) {
+                repository.saveNoteRevision(
+                    noteId = noteId,
+                    title = currentTitle,
+                    content = currentText,
+                    label = "Sebelum Pemulihan",
+                    force = true
+                )
+                if (undoStack.size > 50) undoStack.removeAt(0)
+                undoStack.add(_editorContent.value)
+                redoStack.clear()
+                _canUndo.value = true
+                _canRedo.value = false
+            }
+
+            _editorTitle.value = revision.title
+            _editorContent.value = TextFieldValue(
+                text = revision.content,
+                selection = TextRange(revision.content.length)
+            )
+            _saveStatus.value = SaveStatus.UNSAVED
+            saveCurrentNote {
+                onRestored()
+            }
+        }
+    }
+
+    fun deleteRevision(revisionId: Long) {
+        viewModelScope.launch {
+            repository.deleteRevision(revisionId)
+        }
+    }
+
+    fun setReaderTheme(theme: ReaderTheme) = repository.setReaderTheme(theme)
+    fun setReaderFontSizeSp(sizeSp: Float) = repository.setReaderFontSizeSp(sizeSp)
+    fun setReaderLineSpacing(multiplier: Float) = repository.setReaderLineSpacing(multiplier)
+    fun setReaderMarginDp(marginDp: Int) = repository.setReaderMarginDp(marginDp)
+    fun resetReaderAppearance() = repository.resetReaderAppearance()
 
     fun closeEditor(onClosed: () -> Unit) {
         autoSaveDebounceJob?.cancel()
